@@ -1,0 +1,71 @@
+{
+  "name": "pi-setup",
+  "version": "0.1.0",
+  "description": "pi-native agent setup: ambient herdr subagents, observational memory and config guardrails -- see https://github.com/MTBasso/pi-setup.",
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "subagents",
+    "herdr",
+    "observational-memory"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/*/index.ts"
+    ],
+    "skills": [
+      "./skills"
+    ],
+    "changelogPath": "./CHANGELOG.md"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "files": [
+    "extensions",
+    "lib",
+    "agents",
+    "skills",
+    "references",
+    "templates",
+    "scripts",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "!**/*.test.ts",
+    "!test/",
+    "!node_modules"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:package": "tsx scripts/check-package.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MTBasso/pi-setup.git"
+  },
+  "author": "Matheus Basso <matheusbasso@proton.me>",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/MTBasso/pi-setup/issues"
+  },
+  "homepage": "https://github.com/MTBasso/pi-setup#readme",
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "^1.6.0",
+    "shell-quote": "^1.12.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.1"
+  }
+}

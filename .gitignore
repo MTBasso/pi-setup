@@ -1,0 +1,6 @@
+node_modules/
+.foreman/
+dist/
+coverage/
+*.log
+.env
