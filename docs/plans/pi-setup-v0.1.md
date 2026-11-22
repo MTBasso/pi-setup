@@ -409,7 +409,7 @@ Done when: `git -C ~/Code/pi-setup rev-parse --show-toplevel` prints `~/Code/pi-
 - Step 10: not started
 - Step 11: not started
 - Step 12: merged
-- Step 13: not started
+- Step 13: merged
 - Step 14: merged
 - Step 15: not started
 - Step 16: not started
