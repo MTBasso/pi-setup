@@ -411,7 +411,7 @@ Done when: `git -C ~/Code/pi-setup rev-parse --show-toplevel` prints `~/Code/pi-
 - Step 12: merged
 - Step 13: merged
 - Step 14: merged
-- Step 15: not started
+- Step 15: merged
 - Step 16: not started
 
 ## Out of scope
