@@ -41,7 +41,7 @@
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir, keyHint, parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import { Box, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Box, Text } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,6 +58,15 @@ import {
 	sendLongCommand,
 	shellEscape,
 } from "./herdr.ts";
+import {
+	mergeProbedState,
+	paneStateToStatus,
+	readLastTool,
+	readPaneStates,
+	renderStatus,
+	type StatusEntry,
+	type SubagentState,
+} from "./status.ts";
 import {
 	countSessionEntryLines,
 	findLastAssistantMessage,
@@ -543,7 +552,19 @@ interface RunningSubagent {
 	sessionFile: string;
 	launchScriptFile?: string;
 	abortController?: AbortController;
+	/** Widget state: `starting` until the first `pane list` probe answers. */
+	state: SubagentState;
+	/** Last tool the child called, as seen in its session tail. */
+	lastTool?: string;
 }
+
+/**
+ * Subagents that finished recently, kept on the widget for a moment so the row
+ * can flip from `working` to `done`/`failed` instead of vanishing.
+ */
+const finishedSubagents: StatusEntry[] = [];
+const FINISHED_WIDGET_TTL_MS = 10_000;
+const FINISHED_WIDGET_LIMIT = 3;
 
 /** All currently running subagents, keyed by id. */
 const runningSubagents = new Map<string, RunningSubagent>();
@@ -654,6 +675,9 @@ function handleSubagentSteer(
 		};
 	}
 
+	// The child picks this up at its next turn boundary, so it is no longer
+	// parked on a question even if the last probe still said `waiting`.
+	running.state = "working";
 	updateWidget();
 
 	return {
@@ -705,92 +729,78 @@ let latestPi: ExtensionAPI | null = null;
 
 /** Interval timer for widget re-renders. */
 let widgetInterval: ReturnType<typeof setInterval> | null = null;
-
-const ACCENT = "\x1b[38;2;77;163;255m";
-const RST = "\x1b[0m";
-
-function formatElapsedMMSS(startTime: number, now = Date.now()): string {
-	const seconds = Math.floor((now - startTime) / 1000);
-	const m = Math.floor(seconds / 60);
-	const s = seconds % 60;
-	return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
+/** Ticks since the widget started; the state probe runs every third one. */
+let widgetTick = 0;
+/** One `pane list` probe at a time. */
+let stateProbeInFlight = false;
+/** The `alt+w` toggle: false hides the widget without stopping the watchers. */
+let showWidget = true;
 
 /**
- * Build a bordered content line: │left          right│
- * Left content is truncated if needed, right is preserved, padded to fill width.
- */
-function borderLine(left: string, right: string, width: number): string {
-	if (width <= 0) return "";
-	if (width === 1) return `${ACCENT}│${RST}`;
-
-	// width = total visible chars for the whole line including │ and │
-	const contentWidth = Math.max(0, width - 2);
-	const rightVis = visibleWidth(right);
-
-	// If the right chunk alone is too wide, preserve it in compact form rather
-	// than overflowing the terminal.
-	if (rightVis >= contentWidth) {
-		const truncRight = truncateToWidth(right, contentWidth);
-		const rightPad = Math.max(0, contentWidth - visibleWidth(truncRight));
-		return `${ACCENT}│${RST}${truncRight}${" ".repeat(rightPad)}${ACCENT}│${RST}`;
-	}
-
-	const maxLeft = Math.max(0, contentWidth - rightVis);
-	const truncLeft = truncateToWidth(left, maxLeft);
-	const leftVis = visibleWidth(truncLeft);
-	const pad = Math.max(0, contentWidth - leftVis - rightVis);
-	return `${ACCENT}│${RST}${truncLeft}${" ".repeat(pad)}${right}${ACCENT}│${RST}`;
-}
-
-/** Build the bordered top line: ╭─ Title ──── info ─╮ (all chars inside `width`). */
-function borderTop(title: string, info: string, width: number): string {
-	if (width <= 0) return "";
-	if (width === 1) return `${ACCENT}╭${RST}`;
-
-	const inner = Math.max(0, width - 2); // inside ╭ and ╮
-	const titlePart = `─ ${title} `;
-	const infoPart = ` ${info} ─`;
-	const fillLen = Math.max(0, inner - titlePart.length - infoPart.length);
-	const fill = "─".repeat(fillLen);
-	const content = `${titlePart}${fill}${infoPart}`.slice(0, inner).padEnd(inner, "─");
-	return `${ACCENT}╭${content}╮${RST}`;
-}
-
-/** Build the bordered bottom line: ╰──────────────────╯ */
-function borderBottom(width: number): string {
-	if (width <= 0) return "";
-	if (width === 1) return `${ACCENT}╰${RST}`;
-
-	const inner = Math.max(0, width - 2);
-	return `${ACCENT}╰${"─".repeat(inner)}╯${RST}`;
-}
-
-/**
- * Render the running-subagent widget: one row per subagent with its elapsed
- * time, name and agent. Kept pure so a snapshot test can pin it.
+ * Render the running-subagent widget from the in-memory registry. The box
+ * itself is `renderStatus` in `./status.ts`; this only maps registry entries
+ * onto its row model.
  */
 function renderSubagentWidgetLines(
 	agents: RunningSubagent[],
 	width: number,
 	now = Date.now(),
 ): string[] {
-	const lines: string[] = [borderTop("Subagents", `${agents.length} running`, width)];
+	return renderStatus(
+		agents.map((agent) => ({
+			name: agent.name,
+			agent: agent.agent,
+			startTime: agent.startTime,
+			state: agent.state,
+			lastTool: agent.lastTool,
+		})),
+		width,
+		now,
+	);
+}
 
-	for (const agent of agents) {
-		const elapsed = formatElapsedMMSS(agent.startTime, now);
-		const agentTag = agent.agent ? ` (${agent.agent})` : "";
-		lines.push(borderLine(` ⟳ ${elapsed}  ${agent.name}${agentTag} `, " running ", width));
+/** Entries for the widget: recently finished rows first, then everything running. */
+function widgetEntries(now = Date.now()): StatusEntry[] {
+	// Drop finished rows that aged out, keeping the list short.
+	for (let i = finishedSubagents.length - 1; i >= 0; i--) {
+		const entry = finishedSubagents[i];
+		if (now - (entry.endTime ?? now) > FINISHED_WIDGET_TTL_MS) finishedSubagents.splice(i, 1);
 	}
+	return [...finishedSubagents, ...Array.from(runningSubagents.values()).map(toStatusEntry)];
+}
 
-	lines.push(borderBottom(width));
-	return lines;
+function toStatusEntry(running: RunningSubagent): StatusEntry {
+	return {
+		name: running.name,
+		agent: running.agent,
+		startTime: running.startTime,
+		state: running.state,
+		lastTool: running.lastTool,
+	};
+}
+
+/**
+ * Keep a finished row on the widget for a few seconds, so the last thing the
+ * user sees is `✓ done` rather than the row disappearing mid-run.
+ */
+function recordFinished(running: RunningSubagent, exitCode: number): void {
+	finishedSubagents.unshift({
+		name: running.name,
+		agent: running.agent,
+		startTime: running.startTime,
+		state: exitCode === 0 ? "done" : "failed",
+		lastTool: running.lastTool,
+		endTime: Date.now(),
+		exitCode,
+	});
+	while (finishedSubagents.length > FINISHED_WIDGET_LIMIT) finishedSubagents.pop();
 }
 
 function updateWidget(): void {
 	if (!latestCtx?.hasUI) return;
 
-	if (runningSubagents.size === 0) {
+	const entries = widgetEntries();
+	if (!showWidget || entries.length === 0) {
 		latestCtx.ui.setWidget("subagent-status", undefined);
 		if (widgetInterval) {
 			clearInterval(widgetInterval);
@@ -805,19 +815,58 @@ function updateWidget(): void {
 		() => ({
 			invalidate() {},
 			render(width: number) {
-				return renderSubagentWidgetLines(Array.from(runningSubagents.values()), width);
+				return renderStatus(entries, width);
 			},
 		}),
 		{ placement: "aboveEditor" },
 	);
 }
 
+/**
+ * One `pane list` per probe covers every running subagent, and herdr reports
+ * state only — never the tool in flight. `readLastTool` fills that column from
+ * the child's own transcript.
+ *
+ * Failures leave the previous state alone: a probe that cannot answer is not
+ * evidence a pane is gone.
+ */
+async function probeSubagentStates(): Promise<void> {
+	if (stateProbeInFlight) return;
+	const running = Array.from(runningSubagents.values());
+	if (running.length === 0) return;
+	if (!isMuxAvailable()) return;
+
+	stateProbeInFlight = true;
+	try {
+		const states = await readPaneStates(running.map((agent) => agent.surface));
+		if (states.size === 0) return;
+		for (const agent of running) {
+			const pane = states.get(agent.surface);
+			if (!pane) continue;
+			agent.state = mergeProbedState(agent.state, paneStateToStatus(pane));
+			const tool = readLastTool(agent.sessionFile);
+			if (tool) agent.lastTool = tool;
+		}
+	} catch {
+		// A status probe must never take the parent down.
+	} finally {
+		stateProbeInFlight = false;
+	}
+}
+
+const WIDGET_REFRESH_MS = 1000;
+/** Probe `pane list` every third tick; the elapsed clock ticks every one. */
+const STATE_PROBE_EVERY_TICKS = 3;
+
 function startWidgetRefresh(): void {
 	if (widgetInterval) return;
+	widgetTick = 0;
 	updateWidget(); // immediate first render
 	widgetInterval = setInterval(() => {
+		widgetTick += 1;
+		if (widgetTick % STATE_PROBE_EVERY_TICKS === 0) void probeSubagentStates();
 		updateWidget();
-	}, 1000);
+	}, WIDGET_REFRESH_MS);
 	(globalThis as any)[WIDGET_INTERVAL_KEY] = widgetInterval;
 }
 
@@ -1127,6 +1176,7 @@ async function launchSubagent(
 		startTime,
 		sessionFile: subagentSessionFile,
 		launchScriptFile,
+		state: "starting",
 	};
 
 	runningSubagents.set(id, running);
@@ -1155,6 +1205,11 @@ function deliverPendingQuestion(running: RunningSubagent): void {
 		// Best-effort: a second attempt to delete an already-delivered question.
 	}
 	if (!payload?.question) return;
+
+	// Parked on a question: herdr will report the pane as blocked or idle, and
+	// neither tells the user *why*. The parent knows, so record it locally.
+	running.state = "waiting";
+	updateWidget();
 
 	const name = running.name; // unique per session (deduped at spawn) — targets the reply
 	const sessionId = existsSync(running.sessionFile) ? getSessionId(running.sessionFile) : null;
@@ -1218,6 +1273,7 @@ async function watchSubagent(running: RunningSubagent, signal: AbortSignal): Pro
 		const subagentSessionId = existsSync(sessionFile) ? getSessionId(sessionFile) : null;
 
 		closeSurface(surface);
+		recordFinished(running, result.exitCode);
 		runningSubagents.delete(running.id);
 
 		return {
@@ -1237,6 +1293,7 @@ async function watchSubagent(running: RunningSubagent, signal: AbortSignal): Pro
 		} catch {
 			// Best-effort: the pane may already be gone.
 		}
+		recordFinished(running, 1);
 		runningSubagents.delete(running.id);
 
 		if (signal.aborted) {
@@ -1264,12 +1321,14 @@ async function watchSubagent(running: RunningSubagent, signal: AbortSignal): Pro
 // ── Test surface ──
 
 export const __test__ = {
-	borderLine,
-	borderTop,
-	borderBottom,
+	renderSubagentWidgetLines,
+	updateWidget,
+	startWidgetRefresh,
+	widgetEntries,
+	recordFinished,
+	finishedSubagents,
 	getShellReadyDelayMs,
 	currentSubagentDepth,
-	renderSubagentWidgetLines,
 	findAgent,
 	listAgents,
 	readAgentExtras,
@@ -1301,6 +1360,20 @@ export const __test__ = {
 export default function subagentsExtension(pi: ExtensionAPI) {
 	latestPi = pi;
 
+	// `alt+w` toggles the status widget. Hiding the box must never hide a
+	// result, so the watchers keep running either way.
+	pi.registerShortcut("alt+w", {
+		description: "Toggle the subagent status widget",
+		handler: () => {
+			showWidget = !showWidget;
+			if (showWidget && (runningSubagents.size > 0 || finishedSubagents.length > 0)) {
+				startWidgetRefresh();
+			} else {
+				updateWidget();
+			}
+		},
+	});
+
 	// Capture the UI context for widget updates.
 	pi.on("session_start", (_event, ctx) => {
 		latestCtx = ctx;
@@ -1326,6 +1399,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 			agent.abortController?.abort();
 		}
 		runningSubagents.clear();
+		finishedSubagents.length = 0;
 	});
 
 	// The spawning tools are always registered here. Whether a child process can
@@ -1860,6 +1934,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 				startTime,
 				sessionFile: sessionPath,
 				launchScriptFile,
+				state: "starting",
 			};
 			runningSubagents.set(id, running);
 			startWidgetRefresh();

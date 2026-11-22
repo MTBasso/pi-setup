@@ -129,6 +129,7 @@ function makePi(): FakePi {
 				renderers.set(type, renderer);
 			},
 			registerCommand() {},
+			registerShortcut() {},
 			sendMessage(message: any, options?: any) {
 				sent.push({ message, options });
 			},
