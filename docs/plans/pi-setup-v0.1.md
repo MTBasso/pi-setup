@@ -403,7 +403,7 @@ Done when: `git -C ~/Code/pi-setup rev-parse --show-toplevel` prints `~/Code/pi-
 - Step 4: not started
 - Step 5: merged
 - Step 6: merged
-- Step 7: not started
+- Step 7: merged
 - Step 8: not started
 - Step 9: not started
 - Step 10: not started
