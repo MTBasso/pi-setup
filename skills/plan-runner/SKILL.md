@@ -92,8 +92,9 @@ For each `not started` step whose dependencies are all `merged`/`decided`:
     exactly, including that file's Merge section. If the repo has none, write
     `none` and the worker follows the step's own Touches and Checks.
   - The `User language:` line under Constraints (see Language).
-  - No `plan_step`, `plan_slug` or `workdir` metadata: the plan path and the
-    `cwd` already say all of it.
+
+  The plan path and the `cwd` say everything else; there is no extra metadata
+  to pass alongside them.
 
   You are standing in for the human who would normally say "merge", so the
   worker goes all the way to merged rather than stopping at "built" — unless its
