@@ -408,7 +408,7 @@ Done when: `git -C ~/Code/pi-setup rev-parse --show-toplevel` prints `~/Code/pi-
 - Step 9: not started
 - Step 10: not started
 - Step 11: not started
-- Step 12: not started
+- Step 12: merged
 - Step 13: not started
 - Step 14: not started
 - Step 15: not started
