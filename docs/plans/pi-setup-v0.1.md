@@ -400,7 +400,7 @@ Done when: `git -C ~/Code/pi-setup rev-parse --show-toplevel` prints `~/Code/pi-
 - Step 1: merged
 - Step 2: merged
 - Step 3: merged
-- Step 4: not started
+- Step 4: merged
 - Step 5: merged
 - Step 6: merged
 - Step 7: merged
