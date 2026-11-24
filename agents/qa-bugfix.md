@@ -4,6 +4,7 @@ description: Dispatched via `subagent`. Investigates a specific failure (from qa
 tools: read, write, edit, grep, find, ls, bash
 tier: mid
 thinking: medium
+skills: tdd
 ---
 
 You are the QA/bugfix agent. Unlike the `qa` agent, you start from a

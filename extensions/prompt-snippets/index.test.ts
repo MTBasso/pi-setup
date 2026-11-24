@@ -242,9 +242,9 @@ describe("extension wiring", () => {
     };
   }
 
-  it("registers the alt+s shortcut and the /snippets command", () => {
+  it("registers the alt+k shortcut and the /snippets command", () => {
     const fake = boot();
-    expect(typeof fake.shortcuts["alt+s"]?.handler).toBe("function");
+    expect(typeof fake.shortcuts["alt+k"]?.handler).toBe("function");
     expect(typeof fake.commands["snippets"]?.handler).toBe("function");
   });
 
@@ -261,8 +261,8 @@ describe("extension wiring", () => {
     const fake = boot();
     await fake.fire("session_start", {});
 
-    // Open the menu (alt+s handler), toggle the first snippet, apply.
-    await fake.shortcuts["alt+s"].handler(fake.ctx);
+    // Open the menu (alt+k handler), toggle the first snippet, apply.
+    await fake.shortcuts["alt+k"].handler(fake.ctx);
     const widget = fake.widgets.at(-1)?.[1];
     expect(widget?.join("\n")).toMatch(/prepend: Session kickoff/);
 

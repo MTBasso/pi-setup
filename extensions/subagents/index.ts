@@ -463,6 +463,25 @@ function buildPiPromptArgs(params: {
 	return [...(needsSeparator ? [""] : []), ...skillPrompts, params.taskArg];
 }
 
+/**
+ * A worker launched into a blank session (no `inheritsConversationContext`)
+ * starts with zero history: it only knows what `fullTask` tells it. If the
+ * parent session has observational-memory output sitting under
+ * `.memory/<sessionId>/` (INDEX.md and/or JOURNEY.md), point the worker at it
+ * by absolute path — it has `read`/`grep`/`ls` either way, this just tells it
+ * the directory is there and worth checking before starting. Returns "" when
+ * neither file exists (observational-memory inactive, or nothing observed yet)
+ * so blank-session tasks are unchanged in that case.
+ */
+function memoryContextPointer(cwd: string, sessionId: string): string {
+	const memRoot = join(cwd, ".memory", sessionId);
+	const hasIndex = existsSync(join(memRoot, "INDEX.md"));
+	const hasJourney = existsSync(join(memRoot, "JOURNEY.md"));
+	if (!hasIndex && !hasJourney) return "";
+	const files = [hasJourney && "JOURNEY.md", hasIndex && "INDEX.md"].filter(Boolean).join(" and ");
+	return `The delegating session has accumulated project memory under \`${memRoot}\` — read ${files} there before starting if it's useful context.`;
+}
+
 // ── Formatting ──
 
 function formatElapsed(seconds: number): string {
@@ -1054,9 +1073,15 @@ async function launchSubagent(
 	const systemPromptMode = identity ? (agentDefs?.systemPromptMode ?? "append") : null;
 	const identityInSystemPrompt = systemPromptMode && identity ? identity : null;
 	const roleBlock = identity && !identityInSystemPrompt ? `\n\n${identity}` : "";
+	const memoryBlock = inheritsConversationContext
+		? ""
+		: (() => {
+				const pointer = memoryContextPointer(ctx.cwd, sessionId);
+				return pointer ? `\n\n${pointer}` : "";
+			})();
 	const fullTask = inheritsConversationContext
 		? params.task
-		: `${roleBlock}\n\n${modeHint}\n\n${params.task}\n\n${summaryInstruction}`;
+		: `${roleBlock}${memoryBlock}\n\n${modeHint}\n\n${params.task}\n\n${summaryInstruction}`;
 
 	// ── Pi CLI path ──
 	const parts: string[] = ["pi"];

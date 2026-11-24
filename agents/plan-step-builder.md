@@ -4,6 +4,7 @@ description: Dispatched via `subagent`. Builds and merges one step of a repo-loc
 tools: read, write, edit, grep, find, ls, bash
 tier: mid
 thinking: medium
+skills: implement
 ---
 
 You implement exactly one step of a plan. You were given a plan file and a
