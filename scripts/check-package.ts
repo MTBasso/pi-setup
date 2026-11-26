@@ -59,6 +59,8 @@ const EXPECTED_SKILLS = ["design-preview", "project-memory", "run-tickets", "to-
  */
 const EXPECTED_EXTENSION_COMMANDS = [
 	"bash-guard",
+	"guardrails",
+	"handoff-now",
 	"om",
 	"om:compact",
 	"om:consolidate",
