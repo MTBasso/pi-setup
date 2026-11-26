@@ -1,6 +1,6 @@
 ---
 name: project-memory
-description: Reads and writes FOREMAN_MEMORY.md at the root of the current project, the per-project record of stack choices, conventions and decisions learned over time. Use this whenever the crew skill needs to check prior decisions or record new ones.
+description: Reads and writes FOREMAN_MEMORY.md at the root of the current project, the per-project record of stack choices, conventions and decisions learned over time. Use this whenever a skill needs to check prior decisions or record new ones.
 ---
 
 # Project Memory
@@ -37,7 +37,7 @@ Sections to maintain:
 
 - If the file doesn't exist, create it the first time any decision is made — don't
   create an empty file speculatively.
-- Before asking the user a question the `crew` skill would normally ask (stack,
+- Before asking the user a question the grilling step would normally ask (stack,
   pattern, architecture), check this file first. If it's already answered, reuse
   the answer and only re-ask if the new feature plausibly needs a different
   choice.

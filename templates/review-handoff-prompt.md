@@ -1,6 +1,6 @@
 <!--
-The `crew` skill (or plan-runner) fills this in once the build and QA waves
-for a feature or plan are done, and dispatches the reviewer role with it
+The `run-tickets` skill fills this in once the build and QA waves
+for a board are done, and dispatches the reviewer role with it
 through `subagent`. The reviewer is read-only and shares no context with the
 implementers, so paste everything it needs.
 The spawning side adds no mode/workdir footer; omit it here.

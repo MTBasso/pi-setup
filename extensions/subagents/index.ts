@@ -24,7 +24,7 @@
  * - `tools/safe-bash.ts`: bash-guard is the guardrail now, back-loaded into the
  *   child with `PI_SUBAGENT_DEPTH`;
  * - the tmux layout rebalancing and the `/subagent` slash command (the workflow
- *   spawns through the tool; `/plan` is the only command this package adds).
+ *   spawns through the tool; this package adds no spawn command).
  *
  * What the port adds:
  * - `PI_SUBAGENT_DEPTH=<parent + 1>` on spawn and resume, because pi-setup's

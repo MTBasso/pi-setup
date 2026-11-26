@@ -1,5 +1,35 @@
 # Changelog
 
+## [Unreleased]
+
+The `crew` umbrella and `/plan` are retired in favour of small composable skills
+along a slice-board pipeline (grill-me → to-spec → to-tickets → run-tickets →
+review → ship).
+
+### Added
+
+- `to-tickets` skill: cuts a spec into vertical tickets with `Blocked by`,
+  `Type: AFK | HITL` and `Modules touched`, written to `docs/plans/<slug>/board/`.
+- `run-tickets` skill: one `ticket-builder` per ready ticket in its own worktree,
+  the lead reads each diff before anything merges, then `qa`, a fresh-context
+  `reviewer` and the `shipper`.
+- `ticket-builder` role (replaces `plan-step-builder`): builds test-first and
+  reports red/green evidence in a new `Tests:` report field. Never merges, never
+  writes status.
+- `merger` role: integrates ticket branches in dependency order and is the only
+  writer of the board's `Status`, which removes the stranded-merge failure of
+  many builders editing one ledger.
+
+### Changed
+
+- `planner` now designs module interfaces, a `CONTEXT.md` vocabulary and
+  executable architecture tests, instead of writing a step list.
+
+### Removed
+
+- Skills `crew` and `plan-runner`, the `/plan` command (`extensions/plan-command`),
+  and the `grilling-fallback` / `optional-dependencies` references.
+
 ## [0.1.0]
 
 First release: foreman-pi's orchestrator mode replaced by pi-native primitives.

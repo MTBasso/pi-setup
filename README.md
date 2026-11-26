@@ -42,18 +42,19 @@ popup).
 
 ## The roster
 
-Nine roles in `agents/`, discovered from the package, a project's `.pi/agents/`
+Ten roles in `agents/`, discovered from the package, a project's `.pi/agents/`
 or the user's agent dir — nearest wins, so a project can override a bundled
 role by name. No model id appears in an agent file; each declares a tier and a
 thinking level:
 
 | Agent | Tier / thinking | Writes? |
 | --- | --- | --- |
-| `planner` | strong / high | plan file only |
+| `planner` | strong / high | design docs and architecture tests only |
 | `codebase-auditor` | cheap / low | report only |
 | `reviewer` | strong / high | no (read-only) |
 | `shipper` | mid / low | commits, no code |
-| `plan-step-builder` | mid / medium | one plan step |
+| `ticket-builder` | mid / medium | one ticket, on its own branch |
+| `merger` | mid / medium | merges and the board status |
 | `backend-dev` | mid / medium | yes |
 | `frontend-dev` | mid / medium | yes |
 | `qa` | cheap / low | `.foreman/` only |
@@ -66,28 +67,34 @@ FOREMAN_MODEL_<ROLE> > frontmatter model > FOREMAN_MODEL_<TIER> > session model
 FOREMAN_THINKING_<ROLE> > frontmatter thinking > session thinking level
 ```
 
-`<ROLE>` is the agent name upper-cased (`plan-step-builder` →
-`PLAN_STEP_BUILDER`), `<TIER>` is `STRONG`, `MID` or `CHEAP`. Nothing here names
+`<ROLE>` is the agent name upper-cased (`ticket-builder` →
+`TICKET_BUILDER`), `<TIER>` is `STRONG`, `MID` or `CHEAP`. Nothing here names
 a provider, so the same roster works on `foreman/hybrid`, on Anthropic, or on a
 local llama.cpp model.
 
-## The one command
+## The pipeline
+
+There is no umbrella skill and no mode. Each step is a small skill that ends by
+naming the next one:
 
 ```text
-/plan <slug>
+grill-me → to-spec → (planner: design + architecture tests) → to-tickets → run-tickets → review → ship
 ```
 
-Resolves `docs/plans/<slug>.md` (a bare slug or the full path both work),
-refuses and lists what is available when the file is missing, and otherwise
-dispatches the plan to the `plan-runner` skill, which spawns one
-`plan-step-builder` per step and tracks merged state in the plan's own
-`## Status` section.
+- `grill-me`, `to-spec`, `implement` come from Matt Pocock's skills; install them
+  under `~/.agents/skills/`.
+- `to-tickets` cuts the spec into a slice board at `docs/plans/<slug>/board/`:
+  vertical tickets, each with `Blocked by`, `Type: AFK | HITL` and
+  `Modules touched`.
+- `run-tickets` (start it with `/skill:run-tickets docs/plans/<slug>/board`) builds
+  the board: one `ticket-builder` per ready ticket in its own worktree, the lead
+  reads every diff, a `merger` integrates and is the only writer of `Status`,
+  then `qa`, a fresh-context `reviewer`, and the `shipper`.
+- `project-memory` (the per-project `FOREMAN_MEMORY.md`) and `design-preview` (a
+  real, clickable HTML preview of a UI option) support those steps.
 
-Everything else is a skill the model invokes on its own: `crew` (grill → plan →
-build → QA → ship by delegating), `plan-runner`, `project-memory` (the
-per-project `FOREMAN_MEMORY.md` of agreed conventions) and `design-preview`
-(a real, clickable HTML preview of a UI option). Utility commands registered by
-extensions: `/refuseless`, `/om*`, `/snippets`, `/bash-guard`.
+Utility commands registered by extensions: `/refuseless`, `/om*`, `/snippets`,
+`/bash-guard`.
 
 ## Development
 

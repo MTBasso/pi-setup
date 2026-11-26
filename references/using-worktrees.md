@@ -1,4 +1,4 @@
-Referenced from the `crew` skill's step 0.7 (and from `plan-runner`'s step 0).
+Referenced from the `run-tickets` skill's step 0.
 Read it before the first delegation, so the agents this session spawns work in an
 isolated workspace instead of on whatever branch the user already had checked
 out.
@@ -71,12 +71,12 @@ passing the same path for the whole run; if you switch, pass the new one
 explicitly on the next call.
 
 Steps of a parallel wave that share a file must still run one after the other —
-see the overlap check in the `crew` skill (§4.5).
+see the overlap check in the `run-tickets` skill (§1).
 
 ## Cleanup
 
 Isolation set up here is cleaned up at the natural end of the flow that created
-it — `plan-runner`'s handoff or `crew`'s release handoff — not mid-run. If a
+it — `run-tickets`' ship step — not mid-run. If a
 native worktree tool created it, let that tool's own cleanup path handle
 removal; for the manual `git worktree` fallback, remove it explicitly once the
 branch has been merged or abandoned (`git worktree remove <path>`), never while

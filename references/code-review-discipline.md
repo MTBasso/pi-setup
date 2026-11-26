@@ -1,5 +1,5 @@
-Referenced from `crew`, `qa`, `qa-bugfix`, `reviewer`, `shipper`, and
-`plan-step-builder`. Two halves: how to ask for a review, and how to take one —
+Referenced from `run-tickets`, `qa`, `qa-bugfix`, `reviewer`, `shipper`, and
+`ticket-builder`. Two halves: how to ask for a review, and how to take one —
 read whichever half applies, or both.
 
 ## Requesting a review
