@@ -9,7 +9,7 @@
  *     reference may mention `foreman_delegate`, `orchestrator mode`, `/foreman`,
  *     `foreman-status` or `safe_bash`.
  *
- * The `crew` skill is additionally checked for the contract its callers rely on:
+ * The `run-tickets` skill is additionally checked for the contract its callers rely on:
  * model-invocable, delegates through `subagent`, keeps the status-line and
  * reviewer-before-shipper rules, and links only to reference files that exist.
  */
@@ -70,14 +70,15 @@ describe("skills load through pi's loader", () => {
 		}
 	});
 
-	it("advertises crew to the model, with no disable-model-invocation", () => {
-		const crew = loadResult.skills.find((s) => s.name === "crew");
-		expect(crew).toBeDefined();
-		expect(crew?.disableModelInvocation).toBe(false);
+	it("keeps the board skills explicit-only and the helper skills model-invocable", () => {
+		const byName = (n: string) => loadResult.skills.find((s) => s.name === n);
+		// run-tickets and to-tickets are steps the user starts on purpose.
+		expect(byName("run-tickets")?.disableModelInvocation).toBe(true);
+		expect(byName("to-tickets")?.disableModelInvocation).toBe(true);
+		expect(byName("project-memory")?.disableModelInvocation).toBe(false);
 
 		const prompt = formatSkillsForPrompt(loadResult.skills, "read");
-		expect(prompt).toContain("crew");
-		expect(prompt).toContain("subagent");
+		expect(prompt).toContain("project-memory");
 	});
 
 	it("points package.json's pi.skills at the directory under test", () => {
@@ -88,9 +89,9 @@ describe("skills load through pi's loader", () => {
 	});
 });
 
-describe("crew skill contract", () => {
-	const crew = path.join(SKILLS_DIR, "crew", "SKILL.md");
-	const body = fs.existsSync(crew) ? read(crew) : "";
+describe("run-tickets skill contract", () => {
+	const runTickets = path.join(SKILLS_DIR, "run-tickets", "SKILL.md");
+	const body = fs.existsSync(runTickets) ? read(runTickets) : "";
 
 	it("delegates through the subagent tools, not a mode", () => {
 		expect(body).toContain("subagent({ agent, name, task");
@@ -105,25 +106,15 @@ describe("crew skill contract", () => {
 		expect(body).toContain("[DONE]");
 		expect(body).toContain("[BLOCKED]");
 		expect(body).toMatch(/overlap check/i);
-		expect(body).toMatch(/Dependent steps are sequential/i);
+		expect(body).toMatch(/Never merge a diff you have not read/);
 		expect(body).toContain("Verdict: approve");
 		expect(body).toMatch(/Never dispatch `shipper` without a `reviewer`/);
 		expect(body).toMatch(/Rulings, not stalls/);
 		expect(body).toMatch(/Ruling: <what you decided>/);
 	});
 
-	it("names the nine roster roles it may dispatch", () => {
-		for (const role of [
-			"planner",
-			"frontend-dev",
-			"backend-dev",
-			"qa",
-			"qa-bugfix",
-			"plan-step-builder",
-			"codebase-auditor",
-			"reviewer",
-			"shipper",
-		]) {
+	it("names the roster roles it dispatches", () => {
+		for (const role of ["ticket-builder", "merger", "qa", "qa-bugfix", "reviewer", "shipper"]) {
 			expect(body).toContain(role);
 		}
 	});
@@ -148,8 +139,6 @@ describe("reference files", () => {
 		for (const file of [
 			"architecture-audit.md",
 			"code-review-discipline.md",
-			"grilling-fallback.md",
-			"optional-dependencies.md",
 			"using-worktrees.md",
 		]) {
 			expect(shipped).toContain(file);
@@ -184,7 +173,7 @@ describe("drift lint", () => {
 	const files = [...markdownFiles(SKILLS_DIR), ...markdownFiles(REFERENCES_DIR)];
 
 	it("scans the skills and references trees", () => {
-		expect(files.length).toBeGreaterThanOrEqual(skillDirs.length + 5);
+		expect(files.length).toBeGreaterThanOrEqual(skillDirs.length + 3);
 	});
 
 	it("mentions no retired vocabulary in any skill or reference", () => {

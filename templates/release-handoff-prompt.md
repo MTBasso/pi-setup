@@ -1,6 +1,6 @@
 <!--
-The `crew` skill fills this in once its delegated waves for a feature are
-done (planning + building + any QA/bugfix loop), and hands it to the
+The `run-tickets` skill fills this in once its delegated waves for a board are
+done (building + any QA/bugfix loop), and hands it to the
 `shipper` agent through `subagent` -- the handoff is the child's whole task,
 no copy-paste into a new session.
 The spawning side adds no mode/workdir footer; omit it here.

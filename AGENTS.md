@@ -10,10 +10,10 @@ package *is*, read [`README.md`](./README.md); for the fallback in detail,
 | --- | --- |
 | `extensions/*/index.ts` | what `pi.extensions` loads — one directory per extension |
 | `lib/agents.ts`, `lib/model-policy.ts` | agent discovery and tier → model resolution (pure, no pi runtime) |
-| `agents/*.md` | the nine-role roster; frontmatter is the contract |
-| `skills/*/SKILL.md` | `crew`, `plan-runner`, `project-memory`, `design-preview` |
+| `agents/*.md` | the ten-role roster; frontmatter is the contract |
+| `skills/*/SKILL.md` | `to-tickets`, `run-tickets`, `project-memory`, `design-preview` |
 | `references/*.md` | long-form guidance the skills point at |
-| `templates/*.md` | handoff shapes the `crew` skill fills in |
+| `templates/*.md` | handoff shapes the `run-tickets` skill fills in |
 | `scripts/check-package.ts` | `npm run test:package` — the packaging + install check |
 | `test/fake-herdr.mjs` | a stand-in for the herdr CLI, so spawn paths are testable |
 

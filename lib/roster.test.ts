@@ -1,12 +1,12 @@
 /**
- * Roster integrity: the nine bundled roles, their frontmatter, their tool
+ * Roster integrity: the ten bundled roles, their frontmatter, their tool
  * lists, and the retired-mode vocabulary that must not leak back in.
  *
  * Two independent readers on purpose. The frontmatter tests parse each
  * `agents/*.md` directly, so a broken file is reported by name and a stray
  * user-level agent of the same name on this machine cannot mask it; the
  * discovery test then goes through `discoverAgents` to prove the real loader
- * (package dir, user dir redirected to a temp dir) picks the same nine up with
+ * (package dir, user dir redirected to a temp dir) picks the same ten up with
  * valid tiers and no `notes`.
  */
 import * as fs from "node:fs";
@@ -16,17 +16,18 @@ import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PACKAGE_AGENTS_DIR, PACKAGE_ROOT, discoverAgents, isModelTier, isThinkingLevel } from "./agents.ts";
 
-/** The nine roles carried over from foreman-pi, by agent-file name. */
+/** The ten bundled roles, by agent-file name. */
 const ROLES = [
 	"backend-dev",
 	"codebase-auditor",
 	"frontend-dev",
+	"merger",
 	"planner",
-	"plan-step-builder",
 	"qa",
 	"qa-bugfix",
 	"reviewer",
 	"shipper",
+	"ticket-builder",
 ] as const;
 
 /**
@@ -92,7 +93,7 @@ afterEach(() => {
 });
 
 describe("bundled roster", () => {
-	it("ships exactly the nine roles, one file each", () => {
+	it("ships exactly the ten roles, one file each", () => {
 		expect(agentFiles()).toEqual(ROLES.map((r) => `${r}.md`).sort());
 	});
 
@@ -141,7 +142,7 @@ describe("bundled roster", () => {
 		expect(tools("codebase-auditor")).not.toContain("edit");
 
 		// Implementers change code.
-		for (const role of ["backend-dev", "frontend-dev", "plan-step-builder", "qa-bugfix", "planner"]) {
+		for (const role of ["backend-dev", "frontend-dev", "ticket-builder", "merger", "qa-bugfix", "planner"]) {
 			expect(tools(role), `${role} edits files`).toEqual(expect.arrayContaining(["write", "edit"]));
 		}
 
@@ -205,7 +206,7 @@ describe("handoff templates", () => {
 	it("each template is a real document, not a stub", () => {
 		for (const template of templates) {
 			const text = readText(path.join(templatesDir, template));
-			// Every template opens with a comment explaining when the crew skill fills it in.
+			// Every template opens with a comment explaining when the run-tickets skill fills it in.
 			expect(text.startsWith("<!--"), template).toBe(true);
 			expect(text.length, template).toBeGreaterThan(300);
 		}

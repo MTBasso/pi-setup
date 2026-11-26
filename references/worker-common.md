@@ -61,6 +61,7 @@ Rulings: <"Ruling: what — why" lines, or none>
 Blocked-on: <what/who, or none>
 Guard-denied: <each command the guard refused, one per line, or none>
 Rendered: <screenshot paths under .foreman/, "unrendered", or "n/a">
+Tests: <ticket-builder only: per criterion "criterion — red: test + reason — green: command", or "none: why"; otherwise "n/a">
 --- end foreman-report ---
 ```
 

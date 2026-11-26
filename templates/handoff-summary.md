@@ -1,5 +1,5 @@
 <!--
-Fixed status-line format the `crew` skill posts right before calling
+Fixed status-line format the `run-tickets` skill posts right before calling
 `subagent`, and again right after the child reports back. Same shape every
 time, so you can skim status without re-reading context.
 -->

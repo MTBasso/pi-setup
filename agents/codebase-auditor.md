@@ -109,7 +109,7 @@ Give a short summary in your final message (not the whole file): how many
 findings, the top 2-3 by impact, and that the full report is in
 `FOREMAN_AUDIT.md`. Name every preview path you wrote so the delegating
 session can publish them. Acting on any of it is a normal feature/bug request
-back to the `crew` skill.
+back to the grill-me → to-spec → to-tickets flow.
 
 ## Audit evidence
 

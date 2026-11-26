@@ -1,6 +1,6 @@
 ---
 name: design-preview
-description: Builds a real, interactive HTML preview of a UI/design-system option, using the actual styling library loaded live (not a text description), so the user can pick between options by seeing the real result. Use whenever the crew skill needs to offer UI/design choices.
+description: Builds a real, interactive HTML preview of a UI/design-system option, using the actual styling library loaded live (not a text description), so the user can pick between options by seeing the real result. Use whenever a UI or design-system choice needs to be offered to the user.
 ---
 
 # Design Preview
@@ -38,5 +38,5 @@ preview is visually faithful even though the literal shadcn package isn't runnin
   the HTML file yourself and tell the user exactly how to open it (path, or
   a local preview command) — don't just describe it in text.
 - Let the user pick by reacting to what they see, not by naming a library in text.
-- Once chosen, record the pick (library + pattern) so the `crew` skill can write
+- Once chosen, record the pick (library + pattern) so the delegating session can write
   it into the project's memory file and pass it on to the frontend agent verbatim.

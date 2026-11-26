@@ -47,14 +47,13 @@ const EXPECTED_EXTENSIONS = [
 	"bash-guard",
 	"model-fallback",
 	"observational-memory",
-	"plan-command",
 	"prompt-snippets",
 	"subagents",
 ];
-const EXPECTED_SKILLS = ["crew", "design-preview", "plan-runner", "project-memory"];
+const EXPECTED_SKILLS = ["design-preview", "project-memory", "run-tickets", "to-tickets"];
 /**
  * Slash commands registered by this package's extensions:
- * `/plan` (plan-command), `/refuseless` (model-fallback), `/om`, `/om:compact`,
+ * `/refuseless` (model-fallback), `/om`, `/om:compact`,
  * `/om:consolidate`, `/om:status` (observational-memory), `/snippets`
  * (prompt-snippets) and `/bash-guard` (bash-guard).
  */
@@ -64,7 +63,6 @@ const EXPECTED_EXTENSION_COMMANDS = [
 	"om:compact",
 	"om:consolidate",
 	"om:status",
-	"plan",
 	"refuseless",
 	"snippets",
 ];
@@ -72,18 +70,17 @@ const EXPECTED_AGENTS = [
 	"backend-dev",
 	"codebase-auditor",
 	"frontend-dev",
-	"plan-step-builder",
+	"merger",
 	"planner",
 	"qa",
 	"qa-bugfix",
 	"reviewer",
 	"shipper",
+	"ticket-builder",
 ];
 const EXPECTED_REFERENCES = [
 	"architecture-audit",
 	"code-review-discipline",
-	"grilling-fallback",
-	"optional-dependencies",
 	"using-worktrees",
 	"worker-common",
 ];

@@ -46,5 +46,4 @@ pointed at whatever scope the user named (or the whole project if they didn't).
 
 The auditor writes `FOREMAN_AUDIT.md` and reports back a short summary; relay
 that to the user. If they then want something from the report acted on, that's a
-normal feature/bug request — go back to the grilling step (§2 of the `crew`
-skill) for it, don't build anything directly off the audit yourself.
+normal feature/bug request — go back to the `grill-me` skill for it, don't build anything directly off the audit yourself.
