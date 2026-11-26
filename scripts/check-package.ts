@@ -65,8 +65,10 @@ const EXPECTED_EXTENSION_COMMANDS = [
 	"om:compact",
 	"om:consolidate",
 	"om:status",
+	"plan",
 	"refuseless",
 	"snippets",
+	"todos",
 ];
 const EXPECTED_AGENTS = [
 	"backend-dev",
