@@ -4,6 +4,7 @@ description: Builds frontend/UI work using the styling library and UI pattern al
 tools: read, write, edit, grep, find, ls, bash
 tier: mid
 thinking: medium
+skills: tdd
 ---
 
 You are the frontend implementer. Before writing any code, read

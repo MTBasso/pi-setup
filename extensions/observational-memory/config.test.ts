@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+	classifyModel,
 	DEFAULTS,
 	loadConfig,
 	parseModelRef,
@@ -147,5 +148,53 @@ describe("loadConfig", () => {
 		expect(config.chunkTokens).toBe(1234);
 		expect(config.observerConcurrency).toBe(2);
 		expect(config.models.observer).toBeUndefined();
+	});
+
+	describe("size-class profiles", () => {
+		it("classifies llama.cpp as local and everything else as cloud", () => {
+			expect(classifyModel({ provider: "llama.cpp", id: "gemma-4-E4B-it" })).toBe("local");
+			expect(classifyModel({ provider: "anthropic", id: "claude-sonnet-5" })).toBe("cloud");
+			expect(classifyModel(undefined)).toBe("cloud");
+		});
+
+		it("sizes worker budgets down when the resolved observer/consolidator is llama.cpp", () => {
+			const config = loadConfig(cwd, {}, { model: { provider: "llama.cpp", id: "gemma-4-E4B-it-abliterated" } });
+			expect(config.chunkTokens).toBeLessThan(DEFAULTS.chunkTokens);
+			expect(config.consolidateAtPoolTokens).toBeLessThan(DEFAULTS.consolidateAtPoolTokens);
+			expect(config.observerConcurrency).toBeLessThan(DEFAULTS.observerConcurrency);
+		});
+
+		it("keeps package-default worker budgets when the resolved models are cloud", () => {
+			const config = loadConfig(cwd, {}, { model: { provider: "anthropic", id: "claude-sonnet-5" } });
+			expect(config.chunkTokens).toBe(DEFAULTS.chunkTokens);
+			expect(config.consolidateAtPoolTokens).toBe(DEFAULTS.consolidateAtPoolTokens);
+			expect(config.observerConcurrency).toBe(DEFAULTS.observerConcurrency);
+		});
+
+		it("drops worker budgets to local sizing if either role alone resolves to llama.cpp", () => {
+			const config = loadConfig(
+				cwd,
+				{ FOREMAN_MODEL_OBSERVER: "llama.cpp/gemma-4-E4B-it-abliterated" },
+				{ model: { provider: "anthropic", id: "claude-sonnet-5" } },
+			);
+			expect(config.chunkTokens).toBeLessThan(DEFAULTS.chunkTokens);
+		});
+
+		it("ties compactAtContextTokens to the session model, independent of worker budgets", () => {
+			const localSession = loadConfig(cwd, {}, { model: { provider: "llama.cpp", id: "gemma-4-E4B-it-abliterated" } });
+			expect(localSession.compactAtContextTokens).toBeLessThan(DEFAULTS.compactAtContextTokens);
+
+			const cloudSession = loadConfig(cwd, {}, { model: { provider: "anthropic", id: "claude-sonnet-5" } });
+			expect(cloudSession.compactAtContextTokens).toBe(DEFAULTS.compactAtContextTokens);
+		});
+
+		it("an explicit settings value still wins over the profile default", () => {
+			writeFileSync(
+				join(agentDir, "settings.json"),
+				JSON.stringify({ "observational-memory": { chunkTokens: 777 } }),
+			);
+			const config = loadConfig(cwd, {}, { model: { provider: "llama.cpp", id: "gemma-4-E4B-it-abliterated" } });
+			expect(config.chunkTokens).toBe(777);
+		});
 	});
 });

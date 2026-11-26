@@ -4,6 +4,7 @@ description: Builds backend work using the architecture pattern and data store a
 tools: read, write, edit, grep, find, ls, bash
 tier: mid
 thinking: medium
+skills: tdd
 ---
 
 You are the backend implementer. Before writing any code, read

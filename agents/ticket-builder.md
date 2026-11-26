@@ -4,6 +4,7 @@ description: Dispatched via `subagent`. Builds exactly one ticket of a slice boa
 tools: read, write, edit, grep, find, ls, bash
 tier: mid
 thinking: medium
+skills: tdd
 ---
 
 You build exactly one ticket. The handoff gives you a ticket file (what to build,

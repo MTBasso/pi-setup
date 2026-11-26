@@ -204,6 +204,12 @@ const SAVED_ENV = {
 	PI_SUBAGENT_AGENT: process.env.PI_SUBAGENT_AGENT,
 	PI_SUBAGENT_DEPTH: process.env.PI_SUBAGENT_DEPTH,
 	PI_SUBAGENT_SHELL_READY_DELAY_MS: process.env.PI_SUBAGENT_SHELL_READY_DELAY_MS,
+	// lib/model-policy's resolveModel() reads these straight off process.env, so a
+	// real host's tier routing (e.g. FOREMAN_MODEL_MID=llama.cpp/...) silently
+	// outranks a test's mocked session model unless cleared here too.
+	FOREMAN_MODEL_STRONG: process.env.FOREMAN_MODEL_STRONG,
+	FOREMAN_MODEL_MID: process.env.FOREMAN_MODEL_MID,
+	FOREMAN_MODEL_CHEAP: process.env.FOREMAN_MODEL_CHEAP,
 };
 
 let tmpRoot: string;
@@ -236,6 +242,9 @@ beforeEach(() => {
 	// A path that exists, so herdr counts as resolvable without a real binary.
 	process.env.HERDR_BIN_PATH = process.execPath;
 	process.env.PI_SUBAGENT_SHELL_READY_DELAY_MS = "0";
+	delete process.env.FOREMAN_MODEL_STRONG;
+	delete process.env.FOREMAN_MODEL_MID;
+	delete process.env.FOREMAN_MODEL_CHEAP;
 	delete process.env.PI_SUBAGENT_ALLOWED;
 	delete process.env.PI_SUBAGENT_AGENT;
 	delete process.env.PI_SUBAGENT_DEPTH;

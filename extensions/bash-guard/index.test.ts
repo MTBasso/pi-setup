@@ -158,15 +158,22 @@ const BLOCK_SAMPLES: Record<string, string> = {
 };
 
 const savedDepth = process.env.PI_SUBAGENT_DEPTH;
+const savedModeFile = process.env.BASH_GUARD_MODE_FILE;
 
 beforeEach(() => {
 	delete process.env.PI_SUBAGENT_DEPTH;
+	// Point at a path that never exists, so readPersistedMode() always returns
+	// null here instead of picking up this machine's real ~/.pi/agent/bash-guard.json
+	// (whatever mode a live session last persisted — e.g. yolo).
+	process.env.BASH_GUARD_MODE_FILE = "/nonexistent/bash-guard-test-mode.json";
 });
 
 afterEach(() => {
 	vi.useRealTimers();
 	if (savedDepth === undefined) delete process.env.PI_SUBAGENT_DEPTH;
 	else process.env.PI_SUBAGENT_DEPTH = savedDepth;
+	if (savedModeFile === undefined) delete process.env.BASH_GUARD_MODE_FILE;
+	else process.env.BASH_GUARD_MODE_FILE = savedModeFile;
 });
 
 describe("subagent depth detection", () => {
@@ -398,13 +405,13 @@ describe("main session mode", () => {
 		// ...but the catastrophic floor still blocks.
 		const blocked = await bashCall(pi, "rm -rf build", ctx);
 		expect(blocked?.block).toBe(true);
-		expect(blocked.reason).toContain("disabled-mode floor");
+		expect(blocked.reason).toContain("auto-mode floor");
 		expect(prompts).toHaveLength(0);
 
 		// Toggling back re-enables prompting and clears the badge.
 		await command?.handler("", ctx);
 		expect(statuses.at(-1)).toEqual([BASH_GUARD_STATUS_KEY, undefined]);
-		expect(notifications.at(-1)?.[0]).toContain("re-enabled");
+		expect(notifications.at(-1)?.[0]).toContain("GUARD: prompts on risky commands");
 	});
 
 	it("starts disabled with --bash-guard-disabled and shows the badge", async () => {

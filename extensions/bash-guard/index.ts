@@ -1,18 +1,35 @@
 /**
  * bash-guard — the one guardrail that survives from foreman-pi.
  *
- * Behaviour branches once, at registration time, on `PI_SUBAGENT_DEPTH` (which
+ * Behaviour branches once, at registration time, on the process environment
+ * (`FOREMAN_PI_SUBAGENT`, then `PI_SUBAGENT_DEPTH`, which
  * `extensions/subagents` sets to `<parent + 1>` in every child it spawns):
  *
  * - **Main session** (depth 0 or unset): every `bash` call is analyzed with a
  *   shell-aware heuristic; anything questionable opens a Run/Abort dialog. If
  *   the user aborts, the call is blocked and the exact command is remembered for
  *   `ABORT_REMEMBER_MS` so a retry is refused without asking again.
- *   `/bash-guard` toggles prompting off for the session (a reduced hard-block
- *   floor stays in place), and `--bash-guard-disabled` starts it off.
+ *   `/bash-guard` switches between three modes (see `BashGuardMode`):
+ *   `guard` (the default, prompts), `auto` (no prompts; the reduced hard-block
+ *   floor stays in place), and `yolo` (100% pass-through — nothing is blocked,
+ *   not even `rm -rf` or `sudo`). Bare `/bash-guard` toggles guard ↔ the last
+ *   non-guard mode for the session; `/bash-guard <mode> persist` additionally
+ *   writes the mode to `BASH_GUARD_MODE_FILE` (default
+ *   `~/.pi/agent/bash-guard.json`) so it survives restarts and `/reload`.
+ *   `--bash-guard-disabled` starts a session in `auto`, overriding the
+ *   persisted mode for that startup only.
  * - **Subagent** (depth >= 1): children run headless with `--no-extensions`, so
  *   no UI exists and prompting is impossible. Instead `HEADLESS_BLOCKED` is a
  *   hard-block floor of catastrophic, non-recoverable operations.
+ *
+ * - **foreman-pi worker** (`FOREMAN_PI_SUBAGENT=1`): bash-guard registers
+ *   nothing at all. foreman-pi spawns its headless workers with extensions
+ *   on precisely so its own role-aware worker-guard can enforce policy; a
+ *   second guard prompting on every git command would deadlock a `--mode
+ *   json -p --no-session` process into auto-abort. Note this check must come
+ *   before the `PI_SUBAGENT_DEPTH` branch and must NOT be folded into it:
+ *   the headless floor hard-blocks `git commit`, which is the foreman-pi
+ *   shipper role's core deliverable.
  *
  * `--bash-guard-auto-allow` keeps a non-interactive main session (piped input)
  * from blocking on a prompt it can never answer.
@@ -22,6 +39,10 @@
  * `docs/delete-list.md`), and the tuning candidates are recorded there rather
  * than applied here.
  */
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { DynamicBorder, isToolCallEventType } from "@earendil-works/pi-coding-agent";
@@ -393,6 +414,15 @@ export function isSubagentSession(env: NodeJS.ProcessEnv = process.env): boolean
 	return subagentDepth(env) >= 1;
 }
 
+// FOREMAN_PI_SUBAGENT=1 marks a headless worker spawned by foreman-pi. Those
+// workers run with extensions enabled so foreman-pi's own role-aware
+// worker-guard loads; bash-guard must defer to it entirely (no handler at
+// all), or its interactive branch auto-aborts every git command in a process
+// that can never answer a prompt.
+export function isForemanPiWorker(env: NodeJS.ProcessEnv = process.env): boolean {
+	return env.FOREMAN_PI_SUBAGENT === "1";
+}
+
 // Hard-block patterns for subagent (headless) mode. Criteria: unrecoverable by default AND
 // unlikely to be intentional in an automated context. Fewer false positives over broad coverage —
 // the interactive prompt handles the rest for main sessions.
@@ -460,7 +490,46 @@ export const BASH_GUARD_STATUS_KEY = " bash-guard";
 
 export const ABORT_REMEMBER_MS = 60_000;
 
+/**
+ * The three main-session modes. `guard` prompts on risky commands; `auto`
+ * never prompts but keeps the `MAIN_DISABLED_BLOCKED` hard-block floor;
+ * `yolo` is a 100% pass-through — nothing is blocked at all. Subagent and
+ * foreman-pi worker sessions never read this: their branches are fixed.
+ */
+export type BashGuardMode = "guard" | "auto" | "yolo";
+
+/**
+ * Where the persisted mode lives. `BASH_GUARD_MODE_FILE` overrides the path
+ * (tests point it at a temp file so they stay hermetic).
+ */
+export function modeFilePath(env: NodeJS.ProcessEnv = process.env): string {
+	return env.BASH_GUARD_MODE_FILE ?? join(homedir(), ".pi", "agent", "bash-guard.json");
+}
+
+/** Read the persisted mode, or null when the file is missing/unreadable/invalid. */
+export function readPersistedMode(env: NodeJS.ProcessEnv = process.env): BashGuardMode | null {
+	try {
+		const file = modeFilePath(env);
+		if (!existsSync(file)) return null;
+		const parsed = JSON.parse(readFileSync(file, "utf8"));
+		const mode = parsed?.mode;
+		return mode === "guard" || mode === "auto" || mode === "yolo" ? mode : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Persist a mode. Throws on I/O failure so the caller can notify the user. */
+export function writePersistedMode(mode: BashGuardMode, env: NodeJS.ProcessEnv = process.env): void {
+	const file = modeFilePath(env);
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(file, `${JSON.stringify({ mode })}\n`);
+}
+
 export default function (pi: ExtensionAPI) {
+	// foreman-pi worker: its worker-guard owns policy here. Register nothing.
+	if (isForemanPiWorker()) return;
+
 	if (isSubagentSession()) {
 		// Subagent mode: hard-block catastrophic operations, no prompting.
 		pi.on("tool_call", async (event) => {
@@ -491,45 +560,99 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerFlag("bash-guard-disabled", {
-		description: "Start the session with bash-guard disabled (autonomous mode; hard-block floor still applies).",
+		description: "Start this session in auto mode (no prompts; the catastrophic hard-block floor still applies). Overrides any persisted mode for this startup only.",
 		type: "boolean",
 		default: false,
 	});
 
-	// Session-local toggle. Intentionally not persisted across reloads or restarts.
-	let disabled = false;
+	// Current session mode. Initialized from the persisted file on every
+	// `session_start` (including `/reload`), so a persisted mode actually
+	// survives restarts; the bare `/bash-guard` toggle stays session-local.
+	let mode: BashGuardMode = "guard";
+
+	function badgeFor(m: BashGuardMode): string | undefined {
+		if (m === "guard") return undefined;
+		return m === "yolo" ? " ⚠ YOLO " : " ⚠ BG OFF ";
+	}
+
+	function applyBadge(ctx: ExtensionContext): void {
+		const label = badgeFor(mode);
+		if (label === undefined) {
+			ctx.ui.setStatus(BASH_GUARD_STATUS_KEY, undefined);
+			return;
+		}
+		const { theme } = ctx.ui;
+		ctx.ui.setStatus(BASH_GUARD_STATUS_KEY, theme.bg("toolErrorBg", theme.bold(theme.fg("error", label))));
+	}
 
 	pi.on("session_start", async (event, ctx) => {
+		// The CLI flag is a one-shot startup override; the persisted file applies
+		// on every session start. Guard is the fallback when neither is set.
+		mode = readPersistedMode() ?? "guard";
 		if (event.reason === "startup" && pi.getFlag("bash-guard-disabled") === true) {
-			disabled = true;
-			const { theme } = ctx.ui;
-			const badge = theme.bg(
-				"toolErrorBg",
-				theme.bold(theme.fg("error", " ⚠ BG OFF ")),
-			);
-			ctx.ui.setStatus(BASH_GUARD_STATUS_KEY, badge);
+			mode = "auto";
 		}
+		applyBadge(ctx);
 	});
 
+	const MODE_NOTIFICATIONS: Record<BashGuardMode, string> = {
+		guard: "bash-guard GUARD: prompts on risky commands.",
+		auto: "bash-guard AUTO: no prompts, but the catastrophic floor is still hard-blocked. `/bash-guard guard` re-enables prompts.",
+		yolo: "bash-guard YOLO: 100% pass-through — NOTHING is blocked, not even rm -rf or sudo. `/bash-guard guard` re-enables prompts.",
+	};
+
 	pi.registerCommand("bash-guard", {
-		description: "Toggle bash-guard between interactive (default) and disabled (autonomous) for this session.",
-		handler: async (_args, ctx) => {
-			disabled = !disabled;
-			if (disabled) {
-				const { theme } = ctx.ui;
-				const badge = theme.bg(
-					"toolErrorBg",
-					theme.bold(theme.fg("error", " ⚠ BG OFF ")),
-				);
-				ctx.ui.setStatus(BASH_GUARD_STATUS_KEY, badge);
+		description:
+			"Set bash-guard mode: /bash-guard [guard|auto|yolo|status] [persist]. Bare toggles guard ↔ the persisted (or auto) mode for this session.",
+		handler: async (args, ctx) => {
+			const words = (args ?? "").trim().split(/\s+/).filter(Boolean);
+			const persist = words.includes("persist");
+			const word = words.find((w) => w !== "persist");
+
+			if (word === "status") {
+				const persisted = readPersistedMode();
 				ctx.ui.notify(
-					"bash-guard DISABLED for this session. Catastrophic operations are still hard-blocked. Run /bash-guard again to re-enable.",
-					"warning",
+					`bash-guard mode: ${mode} (session)${persisted ? `, persisted: ${persisted}` : ", nothing persisted"}.`,
+					"info",
 				);
-			} else {
-				ctx.ui.setStatus(BASH_GUARD_STATUS_KEY, undefined);
-				ctx.ui.notify("bash-guard re-enabled.", "info");
+				return;
 			}
+
+			let next: BashGuardMode;
+			if (word === "guard" || word === "on") next = "guard";
+			else if (word === "auto" || word === "off") next = "auto";
+			else if (word === "yolo") next = "yolo";
+			else if (word === undefined) {
+				// Bare `/bash-guard persist` re-saves the current mode.
+				if (persist) {
+					try {
+						writePersistedMode(mode);
+						ctx.ui.notify(`bash-guard mode persisted as "${mode}" to ${modeFilePath()}.`, "info");
+					} catch (error) {
+						ctx.ui.notify(`bash-guard: could not persist mode: ${error}`, "error");
+					}
+					return;
+				}
+				// Bare toggle: guard ↔ the persisted non-guard mode (default auto).
+				const persisted = readPersistedMode();
+				next = mode === "guard" ? (persisted !== null && persisted !== "guard" ? persisted : "auto") : "guard";
+			} else {
+				ctx.ui.notify("Usage: /bash-guard [guard|auto|yolo|status] [persist]", "warning");
+				return;
+			}
+
+			mode = next;
+			applyBadge(ctx);
+			let message = MODE_NOTIFICATIONS[next];
+			if (persist) {
+				try {
+					writePersistedMode(next);
+					message += ` Persisted to ${modeFilePath()}.`;
+				} catch (error) {
+					message += ` (Could not persist: ${error}.)`;
+				}
+			}
+			ctx.ui.notify(message, next === "guard" ? "info" : "warning");
 		},
 	});
 
@@ -541,17 +664,21 @@ export default function (pi: ExtensionAPI) {
 
 		const command = event.input.command;
 
-		// Disabled (autonomous) mode: skip interactive prompting entirely, but keep
-		// a hard-block floor for catastrophic operations.
-		if (disabled) {
+		// Yolo mode: a literal 100% pass-through. The user explicitly opted into
+		// unattended catastrophic operations; not even the floor applies.
+		if (mode === "yolo") return;
+
+		// Auto mode: skip interactive prompting entirely, but keep a hard-block
+		// floor for catastrophic operations.
+		if (mode === "auto") {
 			for (const { pattern, reason } of MAIN_DISABLED_BLOCKED) {
 				if (pattern.test(command)) {
 					return {
 						block: true,
 						reason:
-							`Blocked by bash-guard (disabled-mode floor): ${reason}. ` +
-							"Even with bash-guard disabled, this pattern is considered too destructive to run unattended. " +
-							"Re-enable bash-guard with /bash-guard and confirm interactively, or propose a safer alternative.",
+							`Blocked by bash-guard (auto-mode floor): ${reason}. ` +
+							"This pattern is considered too destructive to run unattended in auto mode. " +
+							"Switch to /bash-guard yolo to lift the floor, /bash-guard guard to confirm interactively, or propose a safer alternative.",
 					};
 				}
 			}

@@ -5,6 +5,18 @@
  * decision 11's requirement that every worker be an ordinary recorded GLOBAL session. We
  * spawn a plain headless `pi` with no `--session-dir`, so the run is recorded under the
  * project path in `~/.pi/agent/sessions` and is openable in the session browser.
+ *
+ * LOCAL PATCH (not upstream pi-setup, applied directly to this installed package checkout --
+ * see ~/.pi/agent/README.md's Memory section): `buildWorkerArgv` always passed `--no-extensions`,
+ * which per pi's own CLI docs disables built-in extensions too, and `llama.cpp` support is
+ * registered as one (`+builtin:llama.cpp` in settings.json), not a core provider the way
+ * `anthropic`/`google` are. The subagents extension re-adds tool-backing extensions explicitly
+ * with `-e` for exactly this reason; this launcher never did, so a `llama.cpp/*` observer or
+ * consolidator model always failed with "Model not found" -- router up or down, silently,
+ * since the worker still writes its normal possibly-empty result file on exit. Fixed below by
+ * re-adding `-e builtin:llama.cpp` whenever the resolved model's provider is `llama.cpp`. This
+ * edit lives in a package-managed git checkout and will be lost on the next `pi update
+ * --extensions` / reconciliation of this package unless re-applied or upstreamed.
  */
 import { spawn } from "node:child_process";
 import { mkdirSync, realpathSync } from "node:fs";
@@ -59,6 +71,9 @@ export function buildWorkerArgv(opts: {
 	if (opts.model) {
 		args.push("--model", modelArg(opts.model));
 		if (opts.model.thinking) args.push("--thinking", opts.model.thinking);
+		// See the LOCAL PATCH note at the top of this file: --no-extensions above would otherwise
+		// hide the llama.cpp built-in from this worker, making any local model unreachable.
+		if (opts.model.provider === "llama.cpp") args.push("-e", "builtin:llama.cpp");
 	}
 	args.push("-e", opts.agentExtensionPath ?? AGENT_EXTENSION_PATH);
 	args.push("-n", opts.sessionName);

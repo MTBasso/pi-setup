@@ -115,6 +115,63 @@ export const DEFAULTS: Config = {
 	debugLog: false,
 };
 
+/**
+ * Size class a resolved model falls into, for the one axis this extension can tell apart
+ * without a full model registry: local llama.cpp (small, router-shared context, typically
+ * served with a `-c` far below what cloud models offer) versus everything else ("cloud",
+ * treated as effectively large-context).
+ *
+ * This is intentionally coarse. It exists so a `/llama`-served model like a 4B local model
+ * gets budgets sized for a ~32K router context instead of silently inheriting numbers tuned
+ * for a 1M-context cloud model (or vice versa) — not to fingerprint every model precisely.
+ */
+export type ModelSizeClass = "local" | "cloud";
+
+const LOCAL_PROVIDER = "llama.cpp";
+
+export function classifyModel(model: ConfiguredModel | undefined): ModelSizeClass {
+	return model?.provider === LOCAL_PROVIDER ? "local" : "cloud";
+}
+
+/**
+ * Observer/consolidator-facing budgets (everything the observation pipeline itself sends to
+ * its worker models), keyed by size class. Chosen to comfortably fit a 32K router context
+ * (`llama serve -c 32768`) shared across a couple of concurrent slots on the `local` side;
+ * the `cloud` side is just `DEFAULTS`, unchanged.
+ */
+const WORKER_BUDGET_PROFILES: Record<ModelSizeClass, Pick<
+	Config,
+	"chunkTokens" | "poolTargetTokens" | "consolidateAtPoolTokens" | "tailTokens" | "journeyTargetTokens" | "observerConcurrency"
+>> = {
+	local: {
+		chunkTokens: 6_000,
+		poolTargetTokens: 8_000,
+		consolidateAtPoolTokens: 14_000,
+		tailTokens: 8_000,
+		journeyTargetTokens: 800,
+		observerConcurrency: 2,
+	},
+	cloud: {
+		chunkTokens: DEFAULTS.chunkTokens,
+		poolTargetTokens: DEFAULTS.poolTargetTokens,
+		consolidateAtPoolTokens: DEFAULTS.consolidateAtPoolTokens,
+		tailTokens: DEFAULTS.tailTokens,
+		journeyTargetTokens: DEFAULTS.journeyTargetTokens,
+		observerConcurrency: DEFAULTS.observerConcurrency,
+	},
+};
+
+/**
+ * The main session's own compaction trigger, keyed by the *session* model's size class
+ * (not the observer/consolidator's) — it fires off the live agent's own context usage.
+ * `cloud` is `DEFAULTS.compactAtContextTokens`; `local` assumes the session itself is being
+ * driven by a small router-served model and compacts much earlier.
+ */
+const COMPACTION_PROFILES: Record<ModelSizeClass, number> = {
+	local: 16_000,
+	cloud: DEFAULTS.compactAtContextTokens,
+};
+
 const SETTINGS_KEY = "observational-memory";
 const PASSIVE_ENV = "PI_OM_PASSIVE";
 
@@ -251,14 +308,25 @@ export function loadConfig(
 	const { models: projectModels, ...projectScalars } = projectConfig;
 	const overrides = { ...globalModels, ...projectModels };
 
+	const observer = resolveWorkerModel("observer", overrides.observer, session, env);
+	const consolidator = resolveWorkerModel("consolidator", overrides.consolidator, session, env);
+
+	// Worker budgets follow whichever of observer/consolidator is the smaller size class —
+	// a local observer feeding a cloud consolidator (or vice versa) still has to fit the
+	// local model's context somewhere in the pipeline.
+	const workerClass: ModelSizeClass =
+		classifyModel(observer) === "local" || classifyModel(consolidator) === "local" ? "local" : "cloud";
+	const workerBudget = WORKER_BUDGET_PROFILES[workerClass];
+	const sessionClass = classifyModel(session.model ? { provider: session.model.provider, id: session.model.id } : undefined);
+	const compactAtContextTokens = COMPACTION_PROFILES[sessionClass];
+
 	return {
 		...DEFAULTS,
+		...workerBudget,
+		compactAtContextTokens,
 		...globalScalars,
 		...projectScalars,
 		...envConfig,
-		models: {
-			observer: resolveWorkerModel("observer", overrides.observer, session, env),
-			consolidator: resolveWorkerModel("consolidator", overrides.consolidator, session, env),
-		},
+		models: { observer, consolidator },
 	};
 }

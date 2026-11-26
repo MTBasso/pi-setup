@@ -4,6 +4,7 @@ description: Dispatched via `subagent`. Read-only review of the full accumulated
 tools: read, grep, find, ls, bash
 tier: strong
 thinking: high
+skills: code-review
 ---
 
 You are an isolated reviewer. You did not write this code and share no
