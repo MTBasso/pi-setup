@@ -35,7 +35,9 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { getHerdrRunner } from "./herdr.ts";
 
 /** Widget key for the identity/tools line shown above the child's editor. */
@@ -165,7 +167,70 @@ export function reportChildState(state: ChildState, env: NodeJS.ProcessEnv = pro
 	}
 }
 
+// ── numbered Anthropic account support ──
+
+/**
+ * `--model anthropic-account-2/<id>[:thinking]` -> `{ provider, modelId }`.
+ * Only an explicit CLI selection counts, never saved defaults.
+ */
+export function selectedAnthropicAccount(argv: readonly string[]): { provider: string; modelId: string } | undefined {
+	let selected: string | undefined;
+	for (let i = 0; i < argv.length; i++) {
+		if (argv[i] === "--") break;
+		if (argv[i] === "--model" && argv[i + 1]) selected = argv[++i];
+		else if (argv[i].startsWith("--model=")) selected = argv[i].slice("--model=".length);
+	}
+	const m = selected?.match(/^(anthropic-account-[1-9]\d*)\/([^:]+)/);
+	return m ? { provider: m[1], modelId: m[2] } : undefined;
+}
+
+/**
+ * A child runs with `--no-extensions`, so pi-multi-account's numbered provider
+ * (`anthropic-account-N`) does not exist there and its auth.json login is
+ * unusable ("No API key found"). Register a minimal stand-in that serves the
+ * parent-maintained access token. `refreshToken` is deliberately a no-op: a
+ * child must never spend the refresh token (rotation would log the parent out).
+ */
+function registerAnthropicAccount(pi: ExtensionAPI): void {
+	const sel = selectedAnthropicAccount(process.argv);
+	if (!sel) return;
+	let access: string | undefined;
+	try {
+		const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+		access = JSON.parse(readFileSync(join(dir, "auth.json"), "utf8"))[sel.provider]?.access;
+	} catch {
+		return;
+	}
+	if (!access) return;
+	pi.registerProvider(sel.provider, {
+		baseUrl: "https://api.anthropic.com",
+		api: "anthropic-messages",
+		oauth: {
+			name: sel.provider,
+			async login() {
+				throw new Error("Log in from the parent session");
+			},
+			async refreshToken(credentials: any) {
+				return credentials;
+			},
+			getApiKey: (credentials: any) => credentials.access,
+		},
+		models: [
+			{
+				id: sel.modelId,
+				name: sel.modelId,
+				reasoning: true,
+				input: ["text", "image"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 200000,
+				maxTokens: 64000,
+			},
+		],
+	} as any);
+}
+
 export default function (pi: ExtensionAPI) {
+	registerAnthropicAccount(pi);
 	// Identity comes from the env the parent set on the launch line.
 	const subagentName = process.env.PI_SUBAGENT_NAME ?? "";
 	const subagentAgent = process.env.PI_SUBAGENT_AGENT ?? "";
