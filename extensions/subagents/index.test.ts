@@ -78,6 +78,9 @@ function makeHerdr(): FakeHerdr {
 		runner: {
 			sync(argv) {
 				syncCalls.push([...argv]);
+				if (argv[0] === "tab" && argv[1] === "create") {
+					return ok(envelope({ type: "tab_created", root_pane: { pane_id: CHILD_PANE } }));
+				}
 				if (argv[0] === "pane" && argv[1] === "split") {
 					return ok(envelope({ type: "pane_info", pane: { pane_id: CHILD_PANE } }));
 				}
@@ -301,7 +304,7 @@ describe("subagent spawn", () => {
 		expect(optionValue(argv, "--tools")).toBe("read,grep,bash,ask_question");
 		expect(argv).toContain("--no-extensions");
 		// Model + thinking resolved through lib/model-policy (session model here).
-		expect(optionValue(argv, "--model")).toBe("claude-sonnet-4-5:medium");
+		expect(optionValue(argv, "--model")).toBe("anthropic/claude-sonnet-4-5:medium");
 
 		// Identity is the agent body, appended to the system prompt.
 		const spPath = optionValue(argv, "--append-system-prompt");
@@ -325,7 +328,7 @@ describe("subagent spawn", () => {
 		expect(loadout).toMatchObject({
 			agent: "fixture-worker",
 			toolAllowlist: "read,grep,bash,ask_question",
-			model: "claude-sonnet-4-5",
+			model: "anthropic/claude-sonnet-4-5",
 			thinking: "medium",
 			systemPromptMode: "append",
 			autoExit: true,

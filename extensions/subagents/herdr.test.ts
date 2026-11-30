@@ -25,6 +25,7 @@ import {
 	HerdrUnavailableError,
 	SENTINEL_PATTERN,
 	closeSurface,
+	__resetColumnForTest,
 	createSurface,
 	createSurfaceSplit,
 	getHerdrRunner,
@@ -308,12 +309,51 @@ describe("createSurfaceSplit", () => {
 		expect(() => createSurfaceSplit("a", "right", PANE)).toThrow(/HERDR_ENV=1/);
 	});
 
-	it("splits off HERDR_PANE_ID by default", () => {
+	it("stacks the first subagents in a column, then spills into tabs", () => {
+		process.env.PI_SUBAGENT_MAX_VISIBLE = "2";
+		__resetColumnForTest();
+		const fake = fakeRunner((argv) => {
+			if (argv[0] === "pane" && argv[1] === "list") {
+				return ok(JSON.stringify({ result: { panes: [{ pane_id: NEW_PANE }] } }));
+			}
+			if (argv[0] === "tab") {
+				return ok(JSON.stringify({ result: { root_pane: { pane_id: "w1:p9" }, type: "tab_created" } }));
+			}
+			return ok(splitBody());
+		});
+		install(fake);
+
+		try {
+			expect(createSurface("a")).toBe(NEW_PANE);
+			const splits = () => fake.calls.filter((c) => c[1] === "split");
+			expect(splits()[0].slice(0, 5)).toEqual(["pane", "split", PANE, "--direction", "right"]);
+			expect(splits()[0]).toContain("0.4");
+
+			// "list" only knows NEW_PANE, so the column holds one live pane: stack below it.
+			expect(createSurface("b")).toBe(NEW_PANE);
+			expect(splits()[1].slice(0, 5)).toEqual(["pane", "split", NEW_PANE, "--direction", "down"]);
+
+			// Column full (2 live): the third opens a tab.
+			expect(createSurface("c")).toBe("w1:p9");
+			const tab = fake.calls.find((c) => c[0] === "tab");
+			expect(tab?.slice(0, 4)).toEqual(["tab", "create", "--no-focus", "--label"]);
+		} finally {
+			delete process.env.PI_SUBAGENT_MAX_VISIBLE;
+			__resetColumnForTest();
+		}
+	});
+
+	it("splits off HERDR_PANE_ID when PI_SUBAGENT_LAYOUT=split", () => {
+		process.env.PI_SUBAGENT_LAYOUT = "split";
 		const fake = fakeRunner(() => ok(splitBody()));
 		install(fake);
 
-		expect(createSurface("reviewer")).toBe(NEW_PANE);
-		expect(fake.calls[0].slice(0, 3)).toEqual(["pane", "split", PANE]);
+		try {
+			expect(createSurface("reviewer")).toBe(NEW_PANE);
+			expect(fake.calls[0].slice(0, 3)).toEqual(["pane", "split", PANE]);
+		} finally {
+			delete process.env.PI_SUBAGENT_LAYOUT;
+		}
 	});
 });
 

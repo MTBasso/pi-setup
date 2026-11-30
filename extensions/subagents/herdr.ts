@@ -374,15 +374,88 @@ export function agentGetArgs(surface: string): string[] {
 
 // ── Surface primitives ──
 
+/** Subagent panes currently stacked in the column beside the parent, top to bottom. */
+let columnPanes: string[] = [];
+
+/** Test hook: forget the tracked column. */
+export function __resetColumnForTest(): void {
+	columnPanes = [];
+}
+
+function maxColumnPanes(): number {
+	const raw = Number.parseInt(process.env.PI_SUBAGENT_MAX_VISIBLE ?? "", 10);
+	return Number.isFinite(raw) && raw >= 0 ? raw : 3;
+}
+
+/** Pane ids herdr still knows, or undefined when the listing failed. */
+function livePaneIds(): Set<string> | undefined {
+	const exec = getHerdrRunner().sync(paneListArgs());
+	if (!exec.ok) return undefined;
+	const panes = resultOf(exec.stdout)?.panes;
+	if (!Array.isArray(panes)) return undefined;
+	const ids = new Set<string>();
+	for (const entry of panes) {
+		const id = asRecord(entry)?.pane_id;
+		if (typeof id === "string") ids.add(id);
+	}
+	return ids;
+}
+
 /**
- * Create a new pane for a subagent: a right split off the parent pi's pane, so
- * new panes follow the agent rather than the user's focus.
+ * Create a surface for a subagent. Layout (`PI_SUBAGENT_LAYOUT`):
+ * - `column` (default): the first {@link maxColumnPanes} live subagents stack in
+ *   a narrow column to the right of the parent, so all of them are visible at
+ *   once while the parent keeps most of the width. Any beyond that open as
+ *   background tabs (still in herdr's tab bar with their state).
+ * - `tabs`: every subagent gets a background tab.
+ * - `split`: every subagent splits right off the parent (the original behaviour).
  *
  * Returns the new pane id (e.g. `w1:p2`).
  */
 export function createSurface(name: string): string {
-	void name; // herdr panes carry their own label; the pi process inside shows its title.
-	return createSurfaceSplit(name, "right", process.env.HERDR_PANE_ID);
+	const layout = process.env.PI_SUBAGENT_LAYOUT;
+	if (layout === "split") {
+		return createSurfaceSplit(name, "right", process.env.HERDR_PANE_ID);
+	}
+	if (layout !== "tabs") {
+		requireHerdr();
+		const live = livePaneIds();
+		if (live) columnPanes = columnPanes.filter((id) => live.has(id));
+		if (columnPanes.length < maxColumnPanes()) {
+			const last = columnPanes[columnPanes.length - 1];
+			const pane = last
+				? createSurfaceSplit(name, "down", last)
+				: createSurfaceSplit(name, "right", process.env.HERDR_PANE_ID, { ratio: COLUMN_RATIO });
+			columnPanes.push(pane);
+			return pane;
+		}
+	}
+	return createTab(name);
+}
+
+/** Share of the screen width the subagent column takes. */
+const COLUMN_RATIO = 0.4;
+
+function createTab(name: string): string {
+	requireHerdr();
+	const exec = getHerdrRunner().sync(tabCreateArgs(name));
+	if (!exec.ok) {
+		throw new Error(`herdr tab create failed: ${exec.stderr.trim() || `exit ${exec.code}`}`);
+	}
+	const pane = asRecord(resultOf(exec.stdout)?.root_pane);
+	const id = pane?.pane_id;
+	if (typeof id !== "string" || id === "") {
+		throw new Error(`Unexpected herdr tab create output: ${exec.stdout.trim() || "(empty)"}`);
+	}
+	return id;
+}
+
+/** `herdr tab create` argv: unfocused, in the parent's workspace and cwd. */
+export function tabCreateArgs(label: string): string[] {
+	const argv = ["tab", "create", "--no-focus", "--label", label, "--cwd", process.cwd()];
+	const workspace = process.env.HERDR_WORKSPACE_ID;
+	if (workspace) argv.push("--workspace", workspace);
+	return argv;
 }
 
 /**

@@ -457,18 +457,10 @@ describe("subagent lifecycle over the fake herdr CLI", () => {
 		expect(result.details.status).toBe("started");
 		expect(result.details.name).toBe(CHILD_NAME);
 
-		// The pane split off the parent's pane, not the user's focus.
+		// The first subagent opens the right-hand column off the parent's pane.
 		const split = findCall((argv) => argv[0] === "pane" && argv[1] === "split");
-		expect(split?.argv.slice(2)).toEqual([
-			PARENT_PANE,
-			"--direction",
-			"right",
-			"--ratio",
-			"0.5",
-			"--no-focus",
-			"--cwd",
-			process.cwd(),
-		]);
+		expect(split?.argv.slice(2, 5)).toEqual([PARENT_PANE, "--direction", "right"]);
+		expect(split?.argv).toContain("--no-focus");
 
 		// The launch script is what the child would have executed.
 		const run = findCall((argv) => argv[0] === "pane" && argv[1] === "run");

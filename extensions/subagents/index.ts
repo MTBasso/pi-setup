@@ -435,7 +435,21 @@ function applySandboxToParts(
 		for (const extPath of extPaths) {
 			parts.push("-e", shellEscape(extPath));
 		}
+
+		// Look: --no-extensions also drops the user's UI extension, so a child
+		// would render with stock styling. Re-load it when installed.
+		const lumen = lumenExtensionPath();
+		if (lumen) parts.push("-e", shellEscape(lumen));
 	}
+}
+
+/** The pi-lumen UI extension (the main session's look), when installed. */
+function lumenExtensionPath(): string | undefined {
+	const candidates = [
+		join(getAgentDir(), "git/github.com/MTBasso/pi-lumen/index.ts"),
+		join(getAgentDir(), "npm/node_modules/pi-lumen/index.ts"),
+	];
+	return candidates.find((p) => existsSync(p));
 }
 
 /**
@@ -961,7 +975,9 @@ function sessionModelId(ctx: Pick<ExtensionContext, "model">): string | undefine
 	const model = ctx.model;
 	if (!model) return undefined;
 	if (model.provider === "foreman") return undefined;
-	return model.id;
+	// Qualify with the provider: a bare id resolves to the base provider in the
+	// child, which defeats pi-multi-account failover (anthropic-account-2/...).
+	return model.provider ? `${model.provider}/${model.id}` : model.id;
 }
 
 function sanitizeName(name: string): string {

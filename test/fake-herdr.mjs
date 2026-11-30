@@ -261,6 +261,21 @@ function paneSplit(args) {
 	return ok("cli:pane:split", { type: "pane_info", pane: paneView(pane) });
 }
 
+function tabCreate(args) {
+	const { flags } = parseArgs(args);
+	const state = loadState();
+	const paneId = `w1:p${state.nextPane}`;
+	state.nextPane += 1;
+	const pane = makePane(paneId, flagValue(flags, "--cwd") ?? process.cwd());
+	for (const assignment of flags["--env"] ?? []) {
+		const eq = String(assignment).indexOf("=");
+		if (eq > 0) (pane.env ??= {})[String(assignment).slice(0, eq)] = String(assignment).slice(eq + 1);
+	}
+	state.panes[paneId] = pane;
+	saveState(state);
+	return ok("cli:tab:create", { type: "tab_created", root_pane: paneView(pane) });
+}
+
 function paneRun(args) {
 	const { positionals } = parseArgs(args);
 	const [paneId, ...rest] = positionals;
@@ -418,6 +433,8 @@ async function main(argv) {
 	recordInvocation(record, args);
 
 	const [group, verb, ...rest] = args;
+
+	if (group === "tab" && verb === "create") return tabCreate(rest);
 
 	if (group === "pane") {
 		switch (verb) {
