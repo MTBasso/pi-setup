@@ -92,6 +92,9 @@ grill-me → to-spec → (planner: design + architecture tests) → to-tickets �
   then `qa`, a fresh-context `reviewer`, and the `shipper`.
 - `project-memory` (the per-project `FOREMAN_MEMORY.md`) and `design-preview` (a
   real, clickable HTML preview of a UI option) support those steps.
+- `design-plan`: decide a visual change by looking. A switchable HTML preview before
+  building, a side-by-side comparison with the real result after, and a generated
+  approval page (`assets/approval-page.mjs`) to approve, change or skip the proposed fixes.
 
 Utility commands registered by extensions: `/refuseless`, `/om*`, `/snippets`,
 `/bash-guard`.

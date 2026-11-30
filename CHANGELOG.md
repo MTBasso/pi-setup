@@ -8,6 +8,8 @@ review → ship).
 
 ### Added
 
+- `design-plan` skill: preview, build, compare, decide loop for visual changes, with an
+  offline approval-page generator.
 - `to-tickets` skill: cuts a spec into vertical tickets with `Blocked by`,
   `Type: AFK | HITL` and `Modules touched`, written to `docs/plans/<slug>/board/`.
 - `run-tickets` skill: one `ticket-builder` per ready ticket in its own worktree,

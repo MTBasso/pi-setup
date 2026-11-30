@@ -50,7 +50,7 @@ const EXPECTED_EXTENSIONS = [
 	"prompt-snippets",
 	"subagents",
 ];
-const EXPECTED_SKILLS = ["design-preview", "project-memory", "run-tickets"];
+const EXPECTED_SKILLS = ["design-plan", "design-preview", "project-memory", "run-tickets"];
 /**
  * Slash commands registered by this package's extensions:
  * `/refuseless` (model-fallback), `/om`, `/om:compact`,

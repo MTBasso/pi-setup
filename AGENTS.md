@@ -11,7 +11,7 @@ package *is*, read [`README.md`](./README.md); for the fallback in detail,
 | `extensions/*/index.ts` | what `pi.extensions` loads — one directory per extension |
 | `lib/agents.ts`, `lib/model-policy.ts` | agent discovery and tier → model resolution (pure, no pi runtime) |
 | `agents/*.md` | the ten-role roster; frontmatter is the contract |
-| `skills/*/SKILL.md` | `run-tickets`, `project-memory`, `design-preview` |
+| `skills/*/SKILL.md` | `run-tickets`, `project-memory`, `design-preview`, `design-plan` |
 | `references/*.md` | long-form guidance the skills point at |
 | `templates/*.md` | handoff shapes the `run-tickets` skill fills in |
 | `scripts/check-package.ts` | `npm run test:package` — the packaging + install check |
