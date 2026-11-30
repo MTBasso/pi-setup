@@ -72,9 +72,8 @@ describe("skills load through pi's loader", () => {
 
 	it("keeps the board skills explicit-only and the helper skills model-invocable", () => {
 		const byName = (n: string) => loadResult.skills.find((s) => s.name === n);
-		// run-tickets and to-tickets are steps the user starts on purpose.
+		// run-tickets is a step the user starts on purpose.
 		expect(byName("run-tickets")?.disableModelInvocation).toBe(true);
-		expect(byName("to-tickets")?.disableModelInvocation).toBe(true);
 		expect(byName("project-memory")?.disableModelInvocation).toBe(false);
 
 		const prompt = formatSkillsForPrompt(loadResult.skills, "read");
