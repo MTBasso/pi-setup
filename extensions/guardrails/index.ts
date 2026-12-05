@@ -301,9 +301,7 @@ export default function guardrails(pi: ExtensionAPI) {
 
 		const problems: string[] = [];
 		if (editedSinceTests) problems.push("no passing test/typecheck run since the last edit");
-		if (!reviewed && (lines ?? REVIEW_DIFF_LINES) >= REVIEW_DIFF_LINES) {
-			problems.push(`no fresh-context review of a ${lines ?? "large"}-line diff`);
-		}
+		// fresh-context review check disabled by user
 		if (problems.length === 0) return;
 
 		const msg = `guardrails: ${kind === "commit" ? "committing" : kind === "push" ? "pushing" : "opening a PR"} with ${problems.join(" and ")}.`;
