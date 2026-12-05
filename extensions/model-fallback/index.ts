@@ -32,12 +32,7 @@
  *    model, and `agent_settled` only shows a notice explaining why no retry
  *    occurred.
  */
-import type {
-  ExtensionAPI,
-  ExtensionContext,
-  ModelRoute,
-  ModelRouteRequest,
-} from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -64,7 +59,12 @@ const FALLBACK_PROVIDER = 'refuseless';
 // Override with env vars once you've confirmed the exact catalog ids for
 // your account (`/models` inside pi, or https://pi.dev/models) -- these are
 // reasonable guesses, not verified against a live catalog.
-const PRIMARY_MODEL_ID = process.env.FOREMAN_PRIMARY_MODEL ?? '';
+//
+// Read per request, so exporting it in the shell applies on the next turn.
+// The package-root `.env` above is parsed once at import time, so editing
+// that file needs a reload.
+const configuredPrimaryModelId = (): string =>
+  (process.env.FOREMAN_PRIMARY_MODEL ?? '').trim();
 const FALLBACK_MODEL_ID =
   process.env.FOREMAN_FALLBACK_MODEL ?? 'deepseek-v4.1-flash-abliterated';
 
@@ -158,21 +158,50 @@ function lastAssistant(messages: readonly unknown[]): AnyMessage | undefined {
   return undefined;
 }
 
-function routeTo(
-  ctx: ExtensionContext,
-  provider: string,
-  modelId: string,
-  thinkingLevel: ModelRouteRequest['thinkingLevel']
-): ModelRoute {
-  const model = ctx.modelRegistry.find(provider, modelId);
+/**
+ * The primary model, resolved the way pi resolves a provider default:
+ *
+ *  - a non-blank `FOREMAN_PRIMARY_MODEL` wins and must exist in the catalog;
+ *  - otherwise the provider's default id, which pi's own resolver declares as
+ *    the empty string (`defaultModelPerProvider.anthropic` in
+ *    `core/model-resolver.js`);
+ *  - when the catalog has no empty-id entry either, the provider's first chat
+ *    model -- the same fallback pi's `buildFallbackModel` uses.
+ *
+ * `modelRegistry.find()` is an exact `(provider, id)` lookup with no
+ * provider-default resolution, so the two fallbacks are resolved here instead
+ * of handing `find()` an id it cannot find. Passing `''` straight to `find()`
+ * is what made the default configuration throw on every request.
+ */
+function primaryModel(ctx: ExtensionContext) {
+  const registry = ctx.modelRegistry;
+  const configured = configuredPrimaryModelId();
+  if (configured) {
+    const model = registry.find(PRIMARY_PROVIDER, configured);
+    if (!model) {
+      throw new Error(
+        `pi-setup model-fallback: ${PRIMARY_PROVIDER}/${configured} is not in the ` +
+          `catalog. Set FOREMAN_PRIMARY_MODEL to a model id from the catalog ` +
+          `(/models, or https://pi.dev/models) -- in the environment or this ` +
+          `package's .env.`
+      );
+    }
+    return model;
+  }
+
+  const candidates = registry
+    .getAll()
+    .filter((model) => model.provider === PRIMARY_PROVIDER);
+  const model = candidates.find((candidate) => candidate.id === '') ?? candidates[0];
   if (!model) {
     throw new Error(
-      `pi-setup model-fallback: ${provider}/${modelId} is not in the catalog. ` +
-        `Check the exact id with /models or https://pi.dev/models and set ` +
-        `${provider === PRIMARY_PROVIDER ? 'FOREMAN_PRIMARY_MODEL' : 'FOREMAN_FALLBACK_MODEL'}.`
+      `pi-setup model-fallback: FOREMAN_PRIMARY_MODEL is unset and the ` +
+        `${PRIMARY_PROVIDER} provider exposes no chat models. Set ` +
+        `FOREMAN_PRIMARY_MODEL to a model id from the catalog (/models, or ` +
+        `https://pi.dev/models).`
     );
   }
-  return { model, thinkingLevel };
+  return model;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -231,12 +260,7 @@ export default function (pi: ExtensionAPI) {
         // told the user why no retry happened.
       }
 
-      return routeTo(
-        ctx,
-        PRIMARY_PROVIDER,
-        PRIMARY_MODEL_ID,
-        request.thinkingLevel
-      );
+      return { model: primaryModel(ctx), thinkingLevel: request.thinkingLevel };
     },
   });
 
@@ -252,7 +276,19 @@ export default function (pi: ExtensionAPI) {
       FALLBACK_PROVIDER,
       FALLBACK_MODEL_ID
     );
-    if (!fallback || !ctx.modelRegistry.hasConfiguredAuth(fallback)) {
+    if (!fallback) {
+      pi.sendMessage({
+        customType: 'foreman-fallback-unavailable',
+        display: true,
+        content:
+          `The last response looked like a refusal, but ` +
+          `${FALLBACK_PROVIDER}/${FALLBACK_MODEL_ID} is not in the catalog. No fallback ` +
+          `will happen: set FOREMAN_FALLBACK_MODEL to a model id from the catalog ` +
+          `(/models, or https://pi.dev/models).`,
+      });
+      return;
+    }
+    if (!ctx.modelRegistry.hasConfiguredAuth(fallback)) {
       pi.sendMessage({
         customType: 'foreman-fallback-unavailable',
         display: true,

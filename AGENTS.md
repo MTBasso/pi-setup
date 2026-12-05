@@ -41,7 +41,12 @@ The mechanism, precisely — the parts that are easy to get wrong:
    at `request.messages` since the last user message; if the most recent
    assistant reply in that tail came from the primary provider and looks like a
    refusal, it returns the fallback model (when one exists *and* has
-   credentials). Otherwise it returns the primary model.
+   credentials). Otherwise it returns the primary model — whose id comes from
+   `FOREMAN_PRIMARY_MODEL`, or, when that is unset, pi's provider default: the
+   catalog's empty-id entry, else the provider's first chat model (mirroring
+   `defaultModelPerProvider` / `buildFallbackModel` in pi's
+   `core/model-resolver.js`). A provider with no chat models makes `route()`
+   throw an error naming the variable.
 2. **`agent_end` + `agent_settled` only nudge the conversation one turn
    further.** `agent_end` records that the run ended on a primary-provider
    refusal; `agent_settled` (after the run has fully settled) sends one message

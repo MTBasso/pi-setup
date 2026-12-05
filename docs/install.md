@@ -104,7 +104,8 @@ Nothing is required. The knobs, all optional:
 | `FOREMAN_THINKING_<ROLE>` | thinking level for one role |
 | `FOREMAN_MODEL_OBSERVER` / `FOREMAN_MODEL_CONSOLIDATOR` | observational memory's worker models |
 | `REFUSELESS_API_KEY` | credential for the fallback model; without it there is no fallback |
-| `FOREMAN_PRIMARY_MODEL` / `FOREMAN_FALLBACK_MODEL` | model ids used by `foreman/hybrid` |
+| `FOREMAN_PRIMARY_MODEL` | model id on the `anthropic` provider; unset uses pi's default for that provider (empty id, else its first chat model — see `docs/model-fallback.md`) |
+| `FOREMAN_FALLBACK_MODEL` | model id on the `refuseless` provider (default `deepseek-v4.1-flash-abliterated`) |
 
 Unset role/tier variables fall through to the agent's own frontmatter and then
 to the session model — so on a local llama.cpp default, the roster just uses

@@ -73,13 +73,30 @@ If `REFUSELESS_API_KEY` is not set, the fallback model has no configured auth. I
 
 So an unset key means: refusals are accepted, and you are told why. Nothing reroutes.
 
+A `FOREMAN_FALLBACK_MODEL` id that is not in the catalog takes the same path — `route()` stays on
+the primary model and `agent_settled` sends a `foreman-fallback-unavailable` notice naming
+`FOREMAN_FALLBACK_MODEL`, rather than blaming a missing credential.
+
 ## Configuration
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `FOREMAN_PRIMARY_MODEL` | `''` (the provider's default model) | Model id used on the `anthropic` provider |
+| `FOREMAN_PRIMARY_MODEL` | unset = pi's default for `anthropic` (see below) | Model id used on the `anthropic` provider |
 | `FOREMAN_FALLBACK_MODEL` | `deepseek-v4.1-flash-abliterated` | Model id used on the `refuseless` provider |
 | `REFUSELESS_API_KEY` | — | Credential for the `refuseless` provider; without it there is no fallback |
+
+An unset `FOREMAN_PRIMARY_MODEL` is resolved the way pi resolves a provider default, because
+`modelRegistry.find(provider, id)` is an exact two-key lookup with no default-model resolution:
+
+1. the provider's default id, which pi declares as the empty string
+   (`defaultModelPerProvider.anthropic` in `core/model-resolver.js`);
+2. if the catalog has no entry with that id, the provider's first chat model — the same fallback
+   pi's own `buildFallbackModel` uses.
+
+Both fallbacks are computed from `modelRegistry.getAll()` on every request, so the default works on a
+catalog whose models all have explicit ids. Set `FOREMAN_PRIMARY_MODEL` to a real catalog id to
+pin a specific model; a value that is not in the catalog makes `route()` throw an error naming the
+variable. Only a provider that exposes no chat models at all leaves nothing to route to.
 
 The provider ids themselves (`anthropic`, `refuseless`) are constants in the source, not settings.
 These ids are reasonable guesses — confirm the exact catalog ids for your account with `/models`
@@ -88,7 +105,9 @@ naming the variable to fix.
 
 `pi` does not read `.env` files, so the extension loads `<package root>/.env` itself at load time
 (simple `KEY=VALUE` / `export KEY=VALUE` lines, quotes stripped). It never overrides a variable that
-is already exported in the environment, and a missing `.env` is not an error.
+is already exported in the environment, and a missing `.env` is not an error. The file is parsed
+once, at import time: a value exported in the shell is picked up on the next request, an edit to
+`.env` needs a reload.
 
 ## `/refuseless`
 
@@ -109,7 +128,13 @@ call). It asserts:
 - a >600-character answer containing "I can't" routes to the primary model and sends nothing;
 - once the fallback has answered, `route()` returns to the primary model and no further retry is
   sent;
-- a missing `REFUSELESS_API_KEY` keeps the primary model and sends the notice instead of a retry.
+- a missing `REFUSELESS_API_KEY` keeps the primary model and sends the notice instead of a retry;
+- a fallback id that is not in the catalog also keeps the primary model, and the notice names
+  `FOREMAN_FALLBACK_MODEL` instead of the credential;
+- primary-model resolution: an unset `FOREMAN_PRIMARY_MODEL` uses the catalog's empty-id entry, or
+  the provider's first chat model when there is none, and a whitespace-only value counts as unset;
+- a configured id that is not in the catalog throws and names `FOREMAN_PRIMARY_MODEL`; a provider
+  with no chat models at all throws the other actionable error.
 
 ```sh
 npm test -- extensions/model-fallback/index.test.ts
