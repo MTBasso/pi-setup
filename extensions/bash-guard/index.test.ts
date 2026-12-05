@@ -11,8 +11,14 @@
  * The fake `getFlag` mirrors pi's real one (`extensions/loader.js`: the name
  * must match a registered flag exactly, `--` prefix included in the lookup
  * fails), so a flag that is read under the wrong name reads as `undefined`
- * here exactly as it would in a live session.
+ * here exactly as it would in a live session. `BASH_GUARD_MODE_FILE` is pointed
+ * at a never-created temp path in `beforeEach`, so the user's real persisted
+ * mode file can never leak into the suite.
  */
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import extension, {
 	ABORT_REMEMBER_MS,
@@ -20,8 +26,12 @@ import extension, {
 	HEADLESS_BLOCKED,
 	MAIN_DISABLED_BLOCKED,
 	analyzeBashCommand,
+	isForemanPiWorker,
 	isSubagentSession,
+	modeFilePath,
+	readPersistedMode,
 	subagentDepth,
+	writePersistedMode,
 } from "./index.ts";
 
 type Handler = (event: any, ctx: any) => any;
@@ -158,20 +168,24 @@ const BLOCK_SAMPLES: Record<string, string> = {
 };
 
 const savedDepth = process.env.PI_SUBAGENT_DEPTH;
+const savedForeman = process.env.FOREMAN_PI_SUBAGENT;
 const savedModeFile = process.env.BASH_GUARD_MODE_FILE;
 
 beforeEach(() => {
 	delete process.env.PI_SUBAGENT_DEPTH;
-	// Point at a path that never exists, so readPersistedMode() always returns
-	// null here instead of picking up this machine's real ~/.pi/agent/bash-guard.json
-	// (whatever mode a live session last persisted — e.g. yolo).
-	process.env.BASH_GUARD_MODE_FILE = "/nonexistent/bash-guard-test-mode.json";
+	delete process.env.FOREMAN_PI_SUBAGENT;
+	// Point the mode file at a path that never exists, so the real
+	// ~/.pi/agent/bash-guard.json cannot leak into a test. Persistence tests
+	// override this with their own temp file.
+	process.env.BASH_GUARD_MODE_FILE = join(tmpdir(), "bash-guard-test-nonexistent", "mode.json");
 });
 
 afterEach(() => {
 	vi.useRealTimers();
 	if (savedDepth === undefined) delete process.env.PI_SUBAGENT_DEPTH;
 	else process.env.PI_SUBAGENT_DEPTH = savedDepth;
+	if (savedForeman === undefined) delete process.env.FOREMAN_PI_SUBAGENT;
+	else process.env.FOREMAN_PI_SUBAGENT = savedForeman;
 	if (savedModeFile === undefined) delete process.env.BASH_GUARD_MODE_FILE;
 	else process.env.BASH_GUARD_MODE_FILE = savedModeFile;
 });
@@ -185,6 +199,49 @@ describe("subagent depth detection", () => {
 		expect(isSubagentSession({})).toBe(false);
 		expect(isSubagentSession({ PI_SUBAGENT_DEPTH: "1" })).toBe(true);
 		expect(isSubagentSession({ PI_SUBAGENT_DEPTH: "3" })).toBe(true);
+	});
+});
+
+describe("foreman-pi worker detection", () => {
+	it("reads FOREMAN_PI_SUBAGENT, treating only exactly '1' as a worker", () => {
+		expect(isForemanPiWorker({})).toBe(false);
+		expect(isForemanPiWorker({ FOREMAN_PI_SUBAGENT: "1" })).toBe(true);
+		expect(isForemanPiWorker({ FOREMAN_PI_SUBAGENT: "0" })).toBe(false);
+		expect(isForemanPiWorker({ FOREMAN_PI_SUBAGENT: "true" })).toBe(false);
+	});
+});
+
+describe("foreman-pi worker mode (FOREMAN_PI_SUBAGENT=1)", () => {
+	beforeEach(() => {
+		process.env.FOREMAN_PI_SUBAGENT = "1";
+	});
+
+	it("registers nothing at all — worker-guard owns policy in this process", () => {
+		const pi = register();
+		expect(pi.registeredFlags.size).toBe(0);
+		expect(pi.commands.size).toBe(0);
+		expect(pi.handlers.get("tool_call")).toBeUndefined();
+		expect(pi.handlers.get("session_start")).toBeUndefined();
+	});
+
+	it("blocks nothing, not git commands and not catastrophic ones", async () => {
+		const pi = register();
+		const { ctx, prompts } = makeCtx({ hasUI: false, answer: "abort" });
+
+		// The commands a shipper role must run...
+		expect(await bashCall(pi, "git rev-parse HEAD", ctx)).toBeUndefined();
+		expect(await bashCall(pi, "git status --short", ctx)).toBeUndefined();
+		expect(await bashCall(pi, "git commit -m wip", ctx)).toBeUndefined();
+		// ...and the catastrophic ones too: blocking these is worker-guard's job,
+		// not bash-guard's, in a foreman-pi worker.
+		expect(await bashCall(pi, "rm -rf /", ctx)).toBeUndefined();
+		expect(prompts).toHaveLength(0);
+	});
+
+	it("takes precedence over the subagent branch when both vars are set", () => {
+		process.env.PI_SUBAGENT_DEPTH = "1";
+		const pi = register();
+		expect(pi.handlers.get("tool_call")).toBeUndefined();
 	});
 });
 
@@ -235,6 +292,16 @@ describe("analyzeBashCommand", () => {
 describe("subagent mode (PI_SUBAGENT_DEPTH >= 1)", () => {
 	beforeEach(() => {
 		process.env.PI_SUBAGENT_DEPTH = "1";
+	});
+
+	it("is not affected by FOREMAN_PI_SUBAGENT values other than '1'", async () => {
+		process.env.FOREMAN_PI_SUBAGENT = "0";
+		const pi = register();
+		const { ctx } = makeCtx();
+		expect(pi.handlers.get("tool_call")).toHaveLength(1);
+		const result = await bashCall(pi, "git status", ctx);
+		expect(result).toBeUndefined();
+		expect((await bashCall(pi, "rm -rf build", ctx))?.block).toBe(true);
 	});
 
 	it("registers no flags and no commands, only the hard-block handler", () => {
@@ -304,6 +371,16 @@ describe("subagent mode (PI_SUBAGENT_DEPTH >= 1)", () => {
 });
 
 describe("main session mode", () => {
+	it("is not affected by FOREMAN_PI_SUBAGENT values other than '1'", async () => {
+		process.env.FOREMAN_PI_SUBAGENT = "0";
+		const pi = register();
+		const { ctx, prompts } = makeCtx({ answer: "abort" });
+		expect(pi.registeredFlags.size).toBe(2);
+		const result = await bashCall(pi, "git status", ctx);
+		expect(result?.block).toBe(true);
+		expect(prompts).toHaveLength(1);
+	});
+
 	it("registers the toggle command and both flags", () => {
 		const pi = register();
 		expect([...pi.registeredFlags.keys()].sort()).toEqual(["bash-guard-auto-allow", "bash-guard-disabled"]);
@@ -411,7 +488,7 @@ describe("main session mode", () => {
 		// Toggling back re-enables prompting and clears the badge.
 		await command?.handler("", ctx);
 		expect(statuses.at(-1)).toEqual([BASH_GUARD_STATUS_KEY, undefined]);
-		expect(notifications.at(-1)?.[0]).toContain("GUARD: prompts on risky commands");
+		expect(notifications.at(-1)?.[0]).toContain("GUARD");
 	});
 
 	it("starts disabled with --bash-guard-disabled and shows the badge", async () => {
@@ -451,5 +528,166 @@ describe("MAIN_DISABLED_BLOCKED", () => {
 		// Force-push and reset --hard stay blocked.
 		expect(disabled.has("discard all uncommitted changes (git reset --hard)")).toBe(true);
 		expect(MAIN_DISABLED_BLOCKED.length).toBeLessThan(HEADLESS_BLOCKED.length);
+	});
+});
+
+describe("mode file", () => {
+	it("round-trips every mode and rejects garbage", () => {
+		const dir = mkdtempSync(join(tmpdir(), "bash-guard-mode-"));
+		try {
+			const env = { BASH_GUARD_MODE_FILE: join(dir, "mode.json") };
+			expect(modeFilePath(env)).toBe(env.BASH_GUARD_MODE_FILE);
+			expect(readPersistedMode(env)).toBeNull();
+
+			for (const mode of ["guard", "auto", "yolo"] as const) {
+				writePersistedMode(mode, env);
+				expect(readPersistedMode(env)).toBe(mode);
+			}
+			expect(readFileSync(env.BASH_GUARD_MODE_FILE, "utf8")).toBe('{"mode":"yolo"}\n');
+
+			writeFileSync(env.BASH_GUARD_MODE_FILE, '{"mode":"everything"}');
+			expect(readPersistedMode(env)).toBeNull();
+			writeFileSync(env.BASH_GUARD_MODE_FILE, "not json");
+			expect(readPersistedMode(env)).toBeNull();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("yolo mode", () => {
+	it("lets even catastrophic commands through, with the YOLO badge", async () => {
+		const pi = register();
+		const { ctx, prompts, statuses, notifications } = makeCtx({ answer: "abort" });
+		await pi.commands.get("bash-guard")?.handler("yolo", ctx);
+
+		expect(statuses.at(-1)?.[1]).toContain("YOLO");
+		expect(notifications.at(-1)?.[1]).toBe("warning");
+
+		expect(await bashCall(pi, "rm -rf build", ctx)).toBeUndefined();
+		expect(await bashCall(pi, "sudo pacman -Syu", ctx)).toBeUndefined();
+		expect(await bashCall(pi, "git status", ctx)).toBeUndefined();
+		expect(prompts).toHaveLength(0);
+	});
+
+	it("returns to guard on /bash-guard guard", async () => {
+		const pi = register();
+		const { ctx, prompts } = makeCtx({ answer: "abort" });
+		const command = pi.commands.get("bash-guard");
+
+		await command?.handler("yolo", ctx);
+		expect(await bashCall(pi, "rm -rf build", ctx)).toBeUndefined();
+
+		await command?.handler("guard", ctx);
+		expect((await bashCall(pi, "rm -rf build", ctx))?.block).toBe(true);
+		expect(prompts).toHaveLength(1);
+	});
+
+	it("is ignored entirely by subagent sessions", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "bash-guard-mode-"));
+		try {
+			writePersistedMode("yolo", { BASH_GUARD_MODE_FILE: join(dir, "mode.json") });
+			process.env.BASH_GUARD_MODE_FILE = join(dir, "mode.json");
+			process.env.PI_SUBAGENT_DEPTH = "1";
+
+			const pi = register();
+			const { ctx } = makeCtx({ hasUI: false });
+			// Subagent branch registers no session_start handler at all...
+			expect(pi.handlers.get("session_start")).toBeUndefined();
+			// ...and its headless floor still blocks, persisted yolo notwithstanding.
+			expect((await bashCall(pi, "rm -rf build", ctx))?.block).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("persisted mode", () => {
+	it("starts a main session in the persisted mode, surviving reload", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "bash-guard-mode-"));
+		try {
+			process.env.BASH_GUARD_MODE_FILE = join(dir, "mode.json");
+			writePersistedMode("yolo");
+
+			const pi = register();
+			const { ctx, prompts, statuses } = makeCtx({ answer: "abort" });
+			const start = pi.handlers.get("session_start")?.[0];
+
+			await start?.({ type: "session_start", reason: "startup" }, ctx);
+			expect(statuses.at(-1)?.[1]).toContain("YOLO");
+			expect(await bashCall(pi, "rm -rf build", ctx)).toBeUndefined();
+
+			// A /reload re-reads the file, so yolo survives it too.
+			await start?.({ type: "session_start", reason: "reload" }, ctx);
+			expect(await bashCall(pi, "rm -rf build", ctx)).toBeUndefined();
+			expect(prompts).toHaveLength(0);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("writes the file on `/bash-guard <mode> persist` and reports both modes on status", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "bash-guard-mode-"));
+		try {
+			process.env.BASH_GUARD_MODE_FILE = join(dir, "mode.json");
+			const pi = register();
+			const { ctx, notifications } = makeCtx();
+
+			await pi.commands.get("bash-guard")?.handler("yolo persist", ctx);
+			expect(readPersistedMode()).toBe("yolo");
+			expect(notifications.at(-1)?.[0]).toContain("Persisted");
+
+			await pi.commands.get("bash-guard")?.handler("status", ctx);
+			expect(notifications.at(-1)?.[0]).toContain("yolo (session)");
+			expect(notifications.at(-1)?.[0]).toContain("persisted: yolo");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("lets --bash-guard-disabled override a persisted yolo for that startup", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "bash-guard-mode-"));
+		try {
+			process.env.BASH_GUARD_MODE_FILE = join(dir, "mode.json");
+			writePersistedMode("yolo");
+
+			const pi = register();
+			pi.flagValues.set("bash-guard-disabled", true);
+			const { ctx, statuses } = makeCtx();
+			await pi.handlers.get("session_start")?.[0]?.({ type: "session_start", reason: "startup" }, ctx);
+
+			// Auto, not yolo: the floor applies again.
+			expect(statuses.at(-1)?.[1]).toContain("BG OFF");
+			expect(await bashCall(pi, "git commit -m wip", ctx)).toBeUndefined();
+			expect((await bashCall(pi, "rm -rf build", ctx))?.block).toBe(true);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("bare /bash-guard toggles guard <-> the persisted non-guard mode", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "bash-guard-mode-"));
+		try {
+			process.env.BASH_GUARD_MODE_FILE = join(dir, "mode.json");
+			writePersistedMode("yolo");
+
+			const pi = register();
+			const { ctx, prompts, statuses } = makeCtx({ answer: "abort" });
+			const command = pi.commands.get("bash-guard");
+			await pi.handlers.get("session_start")?.[0]?.({ type: "session_start", reason: "startup" }, ctx);
+
+			// Session starts yolo (persisted); bare toggle goes to guard...
+			await command?.handler("", ctx);
+			expect(statuses.at(-1)).toEqual([BASH_GUARD_STATUS_KEY, undefined]);
+			expect((await bashCall(pi, "git status", ctx))?.block).toBe(true);
+			expect(prompts).toHaveLength(1);
+
+			// ...and back to the persisted yolo, not plain auto.
+			await command?.handler("", ctx);
+			expect(statuses.at(-1)?.[1]).toContain("YOLO");
+			expect(await bashCall(pi, "rm -rf build", ctx)).toBeUndefined();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

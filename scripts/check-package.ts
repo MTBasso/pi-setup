@@ -21,9 +21,9 @@
  *
  * Adapted from foreman-pi's `scripts/check-package.ts`. Differences: the
  * expected lists describe this package's surface, the leak guard deletes
- * PI_SUBAGENT_DEPTH (bash-guard branches on it, and a worker/orchestrator env
- * would otherwise make the sandboxed session behave like a child), and the
- * version assertions track 0.1.0.
+ * PI_SUBAGENT_DEPTH and FOREMAN_PI_SUBAGENT (bash-guard branches on both, and a
+ * worker/orchestrator env would otherwise make the sandboxed session behave like
+ * a child), and the version assertions track 0.1.0.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -218,10 +218,13 @@ async function main() {
 			PI_TELEMETRY: "0",
 		};
 		// A parent worker's env must not leak in: bash-guard reads PI_SUBAGENT_DEPTH to
-		// decide between the interactive prompt and the child hard-block floor.
+		// decide between the interactive prompt and the child hard-block floor, and
+		// FOREMAN_PI_SUBAGENT to no-op entirely inside foreman-pi workers.
 		delete env.PI_SUBAGENT_DEPTH;
 		delete env.PI_SUBAGENT_NAME;
 		delete env.PI_SUBAGENT_AGENT;
+		delete env.FOREMAN_PI_SUBAGENT;
+		delete env.FOREMAN_PI_ROLE;
 		check("sandbox dirs are outside the real pi dir", ![agentDir, sandboxHome].some((d) => d.startsWith(REAL_AGENT_DIR)));
 
 		// 2. npm pack + extract + assert contents

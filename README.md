@@ -35,8 +35,12 @@ markdown the main session reads with ordinary `ls`/`read`/`grep`. Commands:
 `/om`, `/om:compact`, `/om:consolidate`, `/om:status`.
 
 **3. Guardrails.** `bash-guard` (interactive confirm in the main session,
-hard-block floor in children), `model-fallback` (`foreman/hybrid` — retry a
-refused Claude answer once on a configured fallback model), `prompt-snippets`
+hard-block floor in children). `/bash-guard [guard|auto|yolo|status] [persist]`
+switches the main session between prompting, no-prompts-with-a-catastrophic
+floor, and 100% pass-through; `persist` writes the mode to
+`~/.pi/agent/bash-guard.json` so it survives restarts. `model-fallback`
+(`foreman/hybrid` — retry a refused Claude answer once on a configured fallback
+model), `prompt-snippets`
 (alt+s reusable prompt fragments) and `ask-user-question` (a typed question
 popup).
 
