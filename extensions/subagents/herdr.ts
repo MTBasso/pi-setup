@@ -37,6 +37,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { CARD_ROWS } from "./card.ts";
+import { Column, heightsOf } from "./column.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -374,17 +376,23 @@ export function agentGetArgs(surface: string): string[] {
 
 // ── Surface primitives ──
 
-/** Subagent panes currently stacked in the column beside the parent, top to bottom. */
-let columnPanes: string[] = [];
+/** The stack of subagent panes beside the parent (see `column.ts`). */
+const column = new Column();
 
 /** Test hook: forget the tracked column. */
 export function __resetColumnForTest(): void {
-	columnPanes = [];
+	column.reset();
 }
 
+/** The column, for tests that assert its tracked panes and mode. */
+export function __columnForTest(): Column {
+	return column;
+}
+
+/** Optional cap on column panes (`PI_SUBAGENT_MAX_VISIBLE`); unset means "as many as fit". */
 function maxColumnPanes(): number {
 	const raw = Number.parseInt(process.env.PI_SUBAGENT_MAX_VISIBLE ?? "", 10);
-	return Number.isFinite(raw) && raw >= 0 ? raw : 3;
+	return Number.isFinite(raw) && raw >= 0 ? raw : Number.POSITIVE_INFINITY;
 }
 
 /** Pane ids herdr still knows, or undefined when the listing failed. */
@@ -403,10 +411,11 @@ function livePaneIds(): Set<string> | undefined {
 
 /**
  * Create a surface for a subagent. Layout (`PI_SUBAGENT_LAYOUT`):
- * - `column` (default): the first {@link maxColumnPanes} live subagents stack in
- *   a narrow column to the right of the parent, so all of them are visible at
- *   once while the parent keeps most of the width. Any beyond that open as
- *   background tabs (still in herdr's tab bar with their state).
+ * - `column` (default): subagents stack in a column to the right of the
+ *   parent, as many as fit at {@link CARD_ROWS} rows each. Each new one splits
+ *   the tallest pane and the column is then re-balanced (`column.ts`). Only when
+ *   the column is full does a subagent open as a background tab (still in
+ *   herdr's tab bar with its state).
  * - `tabs`: every subagent gets a background tab.
  * - `split`: every subagent splits right off the parent (the original behaviour).
  *
@@ -420,21 +429,53 @@ export function createSurface(name: string): string {
 	if (layout !== "tabs") {
 		requireHerdr();
 		const live = livePaneIds();
-		if (live) columnPanes = columnPanes.filter((id) => live.has(id));
-		if (columnPanes.length < maxColumnPanes()) {
-			const last = columnPanes[columnPanes.length - 1];
-			const pane = last
-				? createSurfaceSplit(name, "down", last)
-				: createSurfaceSplit(name, "right", process.env.HERDR_PANE_ID, { ratio: COLUMN_RATIO });
-			columnPanes.push(pane);
+		if (live) column.panes = column.panes.filter((id) => live.has(id));
+
+		if (column.panes.length === 0) {
+			// The parent keeps COLUMN_PARENT_RATIO of the width; the column takes the rest.
+			const pane = createSurfaceSplit(name, "right", process.env.HERDR_PANE_ID, { ratio: COLUMN_PARENT_RATIO });
+			column.add(pane);
+			column.watch();
+			return pane;
+		}
+
+		const source = splitSourceInColumn(column.panes);
+		if (source && column.panes.length < maxColumnPanes()) {
+			const pane = createSurfaceSplit(name, "down", source);
+			column.add(pane);
+			void column.reconcile();
 			return pane;
 		}
 	}
 	return createTab(name);
 }
 
-/** Share of the screen width the subagent column takes. */
-const COLUMN_RATIO = 0.4;
+/** Share of the screen width the parent keeps when the column opens. herdr's split ratio is the source pane's share. */
+const COLUMN_PARENT_RATIO = 0.6;
+
+/**
+ * The pane to split for the next subagent: the tallest in the column, provided
+ * the column still has room for one more card-sized pane. `undefined` when it
+ * does not (or when herdr's layout could not be read).
+ */
+function splitSourceInColumn(panes: readonly string[]): string | undefined {
+	const exec = getHerdrRunner().sync(["pane", "layout", "--pane", panes[0]]);
+	if (!exec.ok) return undefined;
+	const heights = heightsOf(resultOf(exec.stdout));
+	let total = 0;
+	let tallest: string | undefined;
+	let tallestHeight = -1;
+	for (const pane of panes) {
+		const height = heights.get(pane);
+		if (height === undefined) continue;
+		total += height;
+		if (height > tallestHeight) {
+			tallest = pane;
+			tallestHeight = height;
+		}
+	}
+	return tallest !== undefined && Math.floor(total / CARD_ROWS) > panes.length ? tallest : undefined;
+}
 
 function createTab(name: string): string {
 	requireHerdr();

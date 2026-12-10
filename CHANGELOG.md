@@ -24,6 +24,27 @@ review → ship).
 
 ### Changed
 
+- Subagent panes show a three-row card instead of the "N tools" line: agent and state,
+  the task title, and a plain-language description of the current step ("Reading
+  auth/session.ts", "Running npm test", "Waiting for the parent"). The tool list moves
+  behind Ctrl+Alt+O. A pane of 8 rows or fewer shows only the card.
+- The subagent column no longer stops at three panes: each new subagent splits the tallest
+  pane and the column is re-balanced to equal slices, down to three rows each. Tabs are the
+  fallback only once the column is full. `PI_SUBAGENT_MAX_VISIBLE` is now an optional cap.
+- Focusing a squeezed subagent pane expands it over nearly the whole column (the others
+  shrink to stripes); focusing the parent restores the equal list. Built on herdr's
+  `pane.focused` events and `pane.resize`, since herdr's own zoom would hide the parent.
+- The column opens with the parent keeping 60% of the width. herdr's split ratio is the
+  source pane's share, so the old 0.4 had given the column 60%.
+- The card title comes from the `subagent` tool's new `title` parameter, else from the
+  ticket file's heading, a handoff heading, a brief file the task points to, or the first
+  sentence. A child started without one derives it from its first prompt.
+- Subagents survive a session replacement (handoff, `/new`, `/reload`): the old session
+  detaches instead of closing their panes, and the next session adopts them from
+  `~/.pi/agent/subagents-live/` and receives their results. Quitting pi still closes them.
+- A subagent result arriving after the session was replaced no longer throws a stale-context
+  error; the Subagents widget follows the theme accent instead of a fixed blue.
+- guardrails no longer shows the `ctx Nk` status; the context warnings are unchanged.
 - `planner` now designs module interfaces, a `CONTEXT.md` vocabulary and
   executable architecture tests, instead of writing a step list.
 

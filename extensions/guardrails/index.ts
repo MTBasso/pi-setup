@@ -217,7 +217,6 @@ export default function guardrails(pi: ExtensionAPI) {
 		const tokens = ctx.getContextUsage()?.tokens;
 		if (tokens == null) return;
 		const k = Math.round(tokens / 1000);
-		ctx.ui.setStatus("guardrails", tokens >= CONTEXT_BANDS[0] ? `ctx ${k}k` : undefined);
 		const band = contextBand(tokens);
 		if (band <= warnedBand || contextPromptsOff) return;
 		warnedBand = band;

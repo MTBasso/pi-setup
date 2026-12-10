@@ -83,6 +83,10 @@ export const MAX_NAME_LENGTH = 72;
 const ACCENT = "\x1b[38;2;77;163;255m";
 const RST = "\x1b[0m";
 
+/** Colours the frame; the widget passes the theme accent, this is the fallback outside a theme. */
+export type Accent = (text: string) => string;
+const DEFAULT_ACCENT: Accent = (text) => `${ACCENT}${text}${RST}`;
+
 /** `MM:SS`, or `H:MM:SS` past an hour. Negative deltas clamp to `00:00`. */
 export function formatElapsed(startTime: number, endTime?: number, now = Date.now()): string {
 	const end = endTime ?? now;
@@ -109,9 +113,9 @@ export function stateLabel(entry: StatusEntry): string {
  * Build a bordered content line: │left          right│
  * Left content is truncated if needed, right is preserved, padded to fill width.
  */
-function borderLine(left: string, right: string, width: number): string {
+function borderLine(left: string, right: string, width: number, a: Accent): string {
 	if (width <= 0) return "";
-	if (width === 1) return `${ACCENT}│${RST}`;
+	if (width === 1) return a("│");
 
 	// width = total visible chars for the whole line including │ and │
 	const contentWidth = Math.max(0, width - 2);
@@ -122,20 +126,20 @@ function borderLine(left: string, right: string, width: number): string {
 	if (rightVis >= contentWidth) {
 		const truncRight = truncateToWidth(right, contentWidth);
 		const rightPad = Math.max(0, contentWidth - visibleWidth(truncRight));
-		return `${ACCENT}│${RST}${truncRight}${" ".repeat(rightPad)}${ACCENT}│${RST}`;
+		return `${a("│")}${truncRight}${" ".repeat(rightPad)}${a("│")}`;
 	}
 
 	const maxLeft = Math.max(0, contentWidth - rightVis);
 	const truncLeft = truncateToWidth(left, maxLeft);
 	const leftVis = visibleWidth(truncLeft);
 	const pad = Math.max(0, contentWidth - leftVis - rightVis);
-	return `${ACCENT}│${RST}${truncLeft}${" ".repeat(pad)}${right}${ACCENT}│${RST}`;
+	return `${a("│")}${truncLeft}${" ".repeat(pad)}${right}${a("│")}`;
 }
 
 /** Build the bordered top line: ╭─ Title ──── info ─╮ (all chars inside `width`). */
-function borderTop(title: string, info: string, width: number): string {
+function borderTop(title: string, info: string, width: number, a: Accent): string {
 	if (width <= 0) return "";
-	if (width === 1) return `${ACCENT}╭${RST}`;
+	if (width === 1) return a("╭");
 
 	const inner = Math.max(0, width - 2); // inside ╭ and ╮
 	const titlePart = `─ ${title} `;
@@ -145,30 +149,30 @@ function borderTop(title: string, info: string, width: number): string {
 		inner >= titlePart.length + infoPart.length
 			? `${titlePart}${"─".repeat(inner - titlePart.length - infoPart.length)}${infoPart}`
 			: titlePart.slice(0, inner).padEnd(inner, "─");
-	return `${ACCENT}╭${content}╮${RST}`;
+	return a(`╭${content}╮`);
 }
 
 /** Build the bordered bottom line: ╰──────────────────╯ */
-function borderBottom(width: number): string {
+function borderBottom(width: number, a: Accent): string {
 	if (width <= 0) return "";
-	if (width === 1) return `${ACCENT}╰${RST}`;
+	if (width === 1) return a("╰");
 
 	const inner = Math.max(0, width - 2);
-	return `${ACCENT}╰${"─".repeat(inner)}╯${RST}`;
+	return a(`╰${"─".repeat(inner)}╯`);
 }
 
 /** Room (visible chars) the name needs before a right-hand label is worth showing. */
 const MIN_LEFT_CHARS = 12;
 
 /** One row: glyph, elapsed, name (agent) on the left; state · tool on the right. */
-function renderRow(entry: StatusEntry, width: number, now = Date.now()): string {
+function renderRow(entry: StatusEntry, width: number, now: number, a: Accent): string {
 	const state = entry.state ?? "starting";
 	const glyph = GLYPH[state] ?? GLYPH.unknown;
 	const elapsed = formatElapsed(entry.startTime, entry.endTime, now);
 	const name = entry.name.length > MAX_NAME_LENGTH ? `${entry.name.slice(0, MAX_NAME_LENGTH - 1)}…` : entry.name;
 	const agentTag = entry.agent ? ` (${entry.agent})` : "";
 	const left = ` ${glyph} ${elapsed}  ${name}${agentTag}`;
-	return borderLine(left, rightChunk(entry, width), width);
+	return borderLine(left, rightChunk(entry, width), width, a);
 }
 
 /**
@@ -193,7 +197,12 @@ function rightChunk(entry: StatusEntry, width: number): string {
  * Empty is still a valid box (`0 running`, no rows) so the caller decides when
  * to hide the widget; `index.ts` hides it when there is nothing to show.
  */
-export function renderStatus(entries: readonly StatusEntry[], width: number, now = Date.now()): string[] {
+export function renderStatus(
+	entries: readonly StatusEntry[],
+	width: number,
+	now = Date.now(),
+	accent: Accent = DEFAULT_ACCENT,
+): string[] {
 	if (width <= 0) return [];
 
 	const finished = entries.filter((entry) => entry.endTime !== undefined);
@@ -202,9 +211,9 @@ export function renderStatus(entries: readonly StatusEntry[], width: number, now
 		? `${running.length} running · ${finished.length} done`
 		: `${running.length} running`;
 
-	const lines = [borderTop("Subagents", info, width)];
-	for (const entry of entries) lines.push(renderRow(entry, width, now));
-	lines.push(borderBottom(width));
+	const lines = [borderTop("Subagents", info, width, accent)];
+	for (const entry of entries) lines.push(renderRow(entry, width, now, accent));
+	lines.push(borderBottom(width, accent));
 	return lines;
 }
 

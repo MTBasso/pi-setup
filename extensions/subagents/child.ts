@@ -12,8 +12,10 @@
  *    for that turn) and returns. The parent's watcher picks the file up,
  *    deletes it and steers the question into its own session; the parent
  *    answers with `subagent_message`, which lands as the child's next turn.
- * 2. The identity widget — which agent this pane is and what it may call
- *    (Ctrl+Alt+O to expand/collapse).
+ * 2. The card (`card.ts`) — three rows saying which agent this pane is, what it
+ *    was asked and what it is doing right now, in plain language
+ *    (Ctrl+Alt+O adds the tool list). In a pane of {@link COMPACT_ROWS} rows or
+ *    fewer, a non-capturing overlay shows the card alone.
  * 3. The `agent_end` auto-exit rules — an ambient worker shuts its own session
  *    down when its loop ends, so its result reaches the parent. A pending
  *    question, or children of its own still in flight, keeps it open instead.
@@ -33,14 +35,15 @@
  * tools, so it cannot know what it lacks.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Box, Text } from "@earendil-works/pi-tui";
+import { Text, visibleWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { CARD_ROWS, COMPACT_ROWS, type CardState, cardLines, describeTool, type Paint, taskTitleOf } from "./card.ts";
 import { getHerdrRunner } from "./herdr.ts";
 
-/** Widget key for the identity/tools line shown above the child's editor. */
+/** Widget key for the card shown above the child's editor. */
 export const WIDGET_KEY = "subagent-identity";
 
 /**
@@ -239,6 +242,27 @@ export default function (pi: ExtensionAPI) {
 	let toolNames: string[] = [];
 	let expanded = false;
 
+	// What the card shows. `activity` is the plain-language current step.
+	const startedAt = Date.now();
+	let taskTitle = (process.env.PI_SUBAGENT_TASK ?? "").trim();
+	let activity = "Starting up…";
+	let cardState: CardState = "working";
+	/** The card's tui handle, for the once-a-second elapsed-time repaint. */
+	let cardTui: { requestRender(): void } | undefined;
+	let cardTimer: ReturnType<typeof setInterval> | undefined;
+
+	function setActivity(text: string): void {
+		if (text === activity) return;
+		activity = text;
+		cardTui?.requestRender();
+	}
+
+	function setCardState(next: CardState): void {
+		if (next === cardState) return;
+		cardState = next;
+		cardTui?.requestRender();
+	}
+
 	let userTookOver = false;
 	let agentStarted = false;
 	// Set when ask_question is called; suppresses auto-exit so the session stays
@@ -247,31 +271,100 @@ export default function (pi: ExtensionAPI) {
 	// reply that starts a fresh turn after parking).
 	let awaitingAnswer = false;
 
+	function startCardTimer(tui: { requestRender(): void }): void {
+		cardTui = tui;
+		if (cardTimer) return;
+		cardTimer = setInterval(() => cardTui?.requestRender(), 1000);
+		cardTimer.unref?.();
+	}
+
+	/** Card rows at `width` columns, painted from the pi theme. */
+	function currentCardLines(theme: any, width: number): string[] {
+		const paint: Paint = {
+			accent: (t) => theme.fg("accent", t),
+			dim: (t) => theme.fg("dim", t),
+			bold: (t) => theme.bold(t),
+			state: (s, t) => theme.fg(s === "working" ? "accent" : s === "waiting" ? "warning" : "success", t),
+		};
+		return cardLines(
+			{
+				label: subagentAgent || subagentName,
+				title: taskTitle,
+				activity,
+				state: cardState,
+				elapsedMs: Date.now() - startedAt,
+			},
+			width,
+			paint,
+		);
+	}
+
+	/** Pad one painted row to `inner` columns and put the card background behind it. */
+	function cardRow(theme: any, row: string, inner: number): string {
+		const pad = " ".repeat(Math.max(0, inner - visibleWidth(row)));
+		return theme.bg("toolSuccessBg", ` ${row}${pad} `);
+	}
+
 	function renderWidget(ctx: ExtensionContext): void {
 		if (!ctx.hasUI) return;
 		ctx.ui.setWidget(
 			WIDGET_KEY,
-			(_tui, theme) => {
-				const box = new Box(1, 0, (text: string) => theme.bg("toolSuccessBg", text));
-
-				const label = subagentAgent || subagentName;
-				const agentTag = label ? theme.bold(theme.fg("accent", `[${label}]`)) : "";
-
-				if (expanded) {
-					const countInfo = theme.fg("dim", ` — ${toolNames.length} available`);
-					const hint = theme.fg("muted", "  (Ctrl+Alt+O to collapse)");
-					const toolList = toolNames.map((name) => theme.fg("dim", name)).join(theme.fg("muted", ", "));
-					box.addChild(new Text(`${agentTag}${countInfo}${hint}\n${toolList}`, 0, 0));
-				} else {
-					const countInfo = theme.fg("dim", ` — ${toolNames.length} tools`);
-					const hint = theme.fg("muted", "  (Ctrl+Alt+O to expand)");
-					box.addChild(new Text(`${agentTag}${countInfo}${hint}`, 0, 0));
-				}
-
-				return box;
+			(tui, theme) => {
+				startCardTimer(tui);
+				return {
+					invalidate() {},
+					render(width: number): string[] {
+						const inner = Math.max(1, width - 2);
+						const rows = currentCardLines(theme, inner);
+						if (expanded) {
+							const list = toolNames.map((name) => theme.fg("dim", name)).join(theme.fg("muted", ", "));
+							rows.push(theme.fg("muted", `${toolNames.length} tools: `) + list);
+						}
+						return rows.map((row) => cardRow(theme, row, inner));
+					},
+				};
 			},
 			{ placement: "aboveEditor" },
 		);
+	}
+
+	/**
+	 * In a pane too short for pi's own interface (the parent squeezes subagent
+	 * panes down so many fit at once), the card is all that is shown: a
+	 * non-capturing overlay that covers the whole pane, visible only while the
+	 * pane is at most {@link COMPACT_ROWS} tall. It takes no input, so a follow-up
+	 * typed into the pane still reaches the editor underneath.
+	 */
+	function renderCompactOverlay(ctx: ExtensionContext): void {
+		if (!ctx.hasUI || typeof (ctx.ui as any).custom !== "function") return;
+		void (ctx.ui as any)
+			.custom(
+				(tui: any, theme: any) => {
+					startCardTimer(tui);
+					return {
+						invalidate() {},
+						render(width: number): string[] {
+							const inner = Math.max(1, width - 2);
+							const height = Math.max(1, tui.terminal?.rows ?? CARD_ROWS);
+							const rows = currentCardLines(theme, inner).slice(0, height);
+							while (rows.length < height) rows.push("");
+							return rows.map((row) => cardRow(theme, row, inner));
+						},
+					};
+				},
+				{
+					overlay: true,
+					overlayOptions: {
+						anchor: "top-left",
+						width: "100%",
+						maxHeight: "100%",
+						margin: 0,
+						nonCapturing: true,
+						visible: (_w: number, h: number) => h <= COMPACT_ROWS,
+					},
+				},
+			)
+			.catch(() => {});
 	}
 
 	// Identity widget on session start.
@@ -281,6 +374,25 @@ export default function (pi: ExtensionAPI) {
 			.map((tool) => tool.name)
 			.sort();
 		renderWidget(ctx);
+		renderCompactOverlay(ctx);
+	});
+
+	// Fallback for a parent that did not pass PI_SUBAGENT_TASK (an older or
+	// not-yet-reloaded one): derive the title from the first prompt, which is the
+	// task itself or an `@file` reference to it.
+	pi.on("before_agent_start", (event, ctx) => {
+		if (taskTitle || (event as { messageType?: string }).messageType !== "user") return;
+		let text = (event as { prompt?: string }).prompt ?? "";
+		const ref = text.match(/(?:^|\s)@(\/\S+)/)?.[1];
+		if (ref) {
+			try {
+				text = `${readFileSync(ref, "utf8")}\n${text}`;
+			} catch {
+				/* unreadable: use the prompt as is */
+			}
+		}
+		taskTitle = taskTitleOf(text, ctx.cwd);
+		cardTui?.requestRender();
 	});
 
 	pi.on("input", () => {
@@ -291,6 +403,7 @@ export default function (pi: ExtensionAPI) {
 		// this the flag would stay set and agent_end would park the session as
 		// waiting even though the answer already arrived.
 		awaitingAnswer = false;
+		if (agentStarted) setCardState("working");
 		if (!shouldMarkUserTookOver(agentStarted)) return;
 		userTookOver = true;
 	});
@@ -300,7 +413,18 @@ export default function (pi: ExtensionAPI) {
 		// A new turn is starting — any pending question has been answered (or
 		// superseded), so auto-exit resumes normally when this turn ends.
 		awaitingAnswer = false;
+		setCardState("working");
+		setActivity("Thinking…");
 		reportChildState("working");
+	});
+
+	// The card's activity row follows the model: a tool call names its step,
+	// everything between calls is thinking.
+	pi.on("tool_execution_start", (event) => {
+		setActivity(describeTool(event.toolName, event.args));
+	});
+	pi.on("tool_execution_end", () => {
+		setActivity("Thinking…");
 	});
 
 	pi.on("agent_end", (event, ctx) => {
@@ -310,6 +434,16 @@ export default function (pi: ExtensionAPI) {
 		//  - runningChildrenCount(): this child spawned helpers and is waiting
 		//    for their results, which arrive as steered turns.
 		const hasPendingChildren = runningChildrenCount() > 0;
+		if (awaitingAnswer) {
+			setCardState("waiting");
+			setActivity("Waiting for the parent's answer");
+		} else if (hasPendingChildren) {
+			setCardState("waiting");
+			setActivity("Waiting for its helpers");
+		} else {
+			setCardState("done");
+			setActivity("Finished");
+		}
 		const shouldExit =
 			!awaitingAnswer && !hasPendingChildren && autoExit && shouldAutoExitOnAgentEnd(userTookOver, messages);
 
@@ -353,6 +487,11 @@ export default function (pi: ExtensionAPI) {
 		// The run has fully settled (no retry, compaction or queued continuation
 		// pending). A parked session is blocked on its parent, not idle.
 		reportChildState(awaitingAnswer || runningChildrenCount() > 0 ? "blocked" : "idle");
+	});
+
+	pi.on("session_shutdown", () => {
+		if (cardTimer) clearInterval(cardTimer);
+		cardTimer = undefined;
 	});
 
 	// Toggle expand/collapse of the tool list.
