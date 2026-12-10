@@ -46,6 +46,7 @@ import { Type, type Static } from "typebox";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { taskTitleOf } from "./card.ts";
 import { composeWorkerPrompt, discoverAgents, type AgentConfig } from "../../lib/agents.ts";
 import { resolveModel } from "../../lib/model-policy.ts";
 import {
@@ -58,6 +59,7 @@ import {
 	sendLongCommand,
 	shellEscape,
 } from "./herdr.ts";
+import { readAdoptable, removeLive, writeLive } from "./live.ts";
 import {
 	mergeProbedState,
 	paneStateToStatus,
@@ -126,6 +128,13 @@ const SubagentParams = Type.Object({
 			"system prompt. Must be one of the agents `subagents_list` shows.",
 	}),
 	task: Type.String({ description: "Task/prompt for the sub-agent" }),
+	title: Type.Optional(
+		Type.String({
+			description:
+				"Short human title for the pane's status card, a few words about what this subagent is for " +
+				"(e.g. the ticket's title: \"Add the login form\"). Derived from the task when omitted.",
+		}),
+	),
 	name: Type.Optional(
 		Type.String({
 			description:
@@ -585,6 +594,8 @@ interface RunningSubagent {
 	sessionFile: string;
 	launchScriptFile?: string;
 	abortController?: AbortController;
+	/** Set when the owning session is going away but the child should live on. */
+	detached?: boolean;
 	/** Widget state: `starting` until the first `pane list` probe answers. */
 	state: SubagentState;
 	/** Last tool the child called, as seen in its session tail. */
@@ -598,6 +609,19 @@ interface RunningSubagent {
 const finishedSubagents: StatusEntry[] = [];
 const FINISHED_WIDGET_TTL_MS = 10_000;
 const FINISHED_WIDGET_LIMIT = 3;
+
+function persistLive(r: RunningSubagent): void {
+	writeLive({
+		id: r.id,
+		name: r.name,
+		task: r.task,
+		agent: r.agent,
+		surface: r.surface,
+		startTime: r.startTime,
+		sessionFile: r.sessionFile,
+		launchScriptFile: r.launchScriptFile,
+	});
+}
 
 /** All currently running subagents, keyed by id. */
 const runningSubagents = new Map<string, RunningSubagent>();
@@ -829,7 +853,27 @@ function recordFinished(running: RunningSubagent, exitCode: number): void {
 	while (finishedSubagents.length > FINISHED_WIDGET_LIMIT) finishedSubagents.pop();
 }
 
+/** `pi.sendMessage`, tolerating the stale-after-session-replacement throw from a watcher that outlived its session. */
+function sendResult(pi: ExtensionAPI, ...args: Parameters<ExtensionAPI["sendMessage"]>): void {
+	try {
+		pi.sendMessage(...args);
+	} catch {
+		/* the session this watcher belonged to is gone; nobody is left to tell */
+	}
+}
+
 function updateWidget(): void {
+	try {
+		paintWidget();
+	} catch {
+		// The session was replaced or reloaded under a watcher that outlived it: its
+		// captured ctx is stale and any touch throws. Drop it; the new session's own
+		// session_start installs a fresh one.
+		latestCtx = null;
+	}
+}
+
+function paintWidget(): void {
 	if (!latestCtx?.hasUI) return;
 
 	const entries = widgetEntries();
@@ -845,10 +889,10 @@ function updateWidget(): void {
 
 	latestCtx.ui.setWidget(
 		"subagent-status",
-		() => ({
+		(_tui: unknown, theme: { fg(color: string, text: string): string }) => ({
 			invalidate() {},
 			render(width: number) {
-				return renderStatus(entries, width);
+				return renderStatus(entries, width, Date.now(), (text) => theme.fg("accent", text));
 			},
 		}),
 		{ placement: "aboveEditor" },
@@ -1130,6 +1174,7 @@ async function launchSubagent(
 		autoExit,
 		cwd: effectiveCwd ?? null,
 		agentDir: resolvedAgentDir,
+		taskTitle: params.title?.trim() ? taskTitleOf(params.title) : taskTitleOf(params.task, effectiveCwd ?? undefined),
 	};
 	writeSubagentLoadout(subagentSessionFile, loadout);
 
@@ -1150,6 +1195,7 @@ async function launchSubagent(
 	}
 	envParts.push(`PI_SUBAGENT_DEPTH=${CHILD_SUBAGENT_DEPTH}`);
 	envParts.push(`PI_SUBAGENT_NAME=${shellEscape(name)}`);
+	if (loadout.taskTitle) envParts.push(`PI_SUBAGENT_TASK=${shellEscape(loadout.taskTitle)}`);
 	if (params.agent) {
 		envParts.push(`PI_SUBAGENT_AGENT=${shellEscape(params.agent)}`);
 	}
@@ -1221,6 +1267,7 @@ async function launchSubagent(
 	};
 
 	runningSubagents.set(id, running);
+	persistLive(running);
 	return running;
 }
 
@@ -1316,6 +1363,7 @@ async function watchSubagent(running: RunningSubagent, signal: AbortSignal): Pro
 		closeSurface(surface);
 		recordFinished(running, result.exitCode);
 		runningSubagents.delete(running.id);
+		removeLive(running.id);
 
 		return {
 			name,
@@ -1329,6 +1377,20 @@ async function watchSubagent(running: RunningSubagent, signal: AbortSignal): Pro
 			...(stats ? { stats } : {}),
 		};
 	} catch (err: any) {
+		if (running.detached) {
+			// Session replaced: leave the pane and the live entry for the next
+			// session to adopt.
+			return {
+				name,
+				task,
+				summary: "Subagent detached.",
+				exitCode: 0,
+				elapsed: Math.floor((Date.now() - startTime) / 1000),
+				error: "detached",
+				sessionFile,
+			};
+		}
+		removeLive(running.id);
 		try {
 			closeSurface(surface);
 		} catch {
@@ -1425,10 +1487,62 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 		if (!prevAbort || prevAbort.signal.aborted) {
 			(globalThis as any)[POLL_ABORT_KEY] = new AbortController();
 		}
+		adoptOrphans(pi);
 	});
 
+	// Re-attach to children that outlived the session that launched them.
+	function adoptOrphans(pi: ExtensionAPI): void {
+		for (const e of readAdoptable()) {
+			if (runningSubagents.has(e.id)) continue;
+			const running: RunningSubagent = {
+				id: e.id,
+				name: e.name,
+				task: e.task,
+				agent: e.agent,
+				surface: e.surface,
+				startTime: e.startTime,
+				sessionFile: e.sessionFile,
+				launchScriptFile: e.launchScriptFile,
+				state: "starting",
+			};
+			runningSubagents.set(e.id, running);
+			const ctl = new AbortController();
+			running.abortController = ctl;
+			watchSubagent(running, ctl.signal)
+				.then((result) => {
+					updateWidget();
+					if (result.error === "detached") return;
+					sendResult(
+						pi,
+						{
+							customType: "subagent_result",
+							content: resolveResultPresentation(result, running.name),
+							display: true,
+							details: {
+								name: running.name,
+								task: running.task,
+								agent: running.agent,
+								exitCode: result.exitCode,
+								elapsed: result.elapsed,
+								sessionFile: result.sessionFile,
+								...(result.sessionId ? { sessionId: result.sessionId } : {}),
+								...(result.errorMessage ? { errorMessage: result.errorMessage } : {}),
+								...(result.stats ? { stats: result.stats } : {}),
+							},
+						},
+						{ triggerTurn: true, deliverAs: "steer" },
+					);
+				})
+				.catch(() => updateWidget());
+		}
+		if (runningSubagents.size > 0) startWidgetRefresh();
+	}
+
 	// Clean up on session shutdown.
-	pi.on("session_shutdown", () => {
+	pi.on("session_shutdown", (event: { reason?: string }) => {
+		// A replaced session (handoff, /new, /reload…) leaves its children
+		// running for the next session to adopt; only a real quit kills them.
+		const keepChildren = event?.reason !== undefined && event.reason !== "quit";
 		if (widgetInterval) {
 			clearInterval(widgetInterval);
 			widgetInterval = null;
@@ -1437,6 +1551,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 		const moduleAbort = (globalThis as any)[POLL_ABORT_KEY] as AbortController | undefined;
 		if (moduleAbort) moduleAbort.abort();
 		for (const agent of runningSubagents.values()) {
+			agent.detached = keepChildren;
 			agent.abortController?.abort();
 		}
 		runningSubagents.clear();
@@ -1586,10 +1701,11 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 			watchSubagent(running, watcherAbort.signal)
 				.then((result) => {
 					updateWidget(); // reflect removal from Map immediately
+					if (result.error === "detached") return;
 
 					const presentation = resolveResultPresentation(result, running.name);
 
-					pi.sendMessage(
+					sendResult(pi, 
 						{
 							customType: "subagent_result",
 							content: presentation,
@@ -1611,7 +1727,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 				})
 				.catch((err) => {
 					updateWidget();
-					pi.sendMessage(
+					sendResult(pi, 
 						{
 							customType: "subagent_result",
 							content: `Sub-agent "${running.name}" error: ${err?.message ?? String(err)}`,
@@ -1937,6 +2053,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 			}
 			resumeEnvParts.push(`PI_SUBAGENT_DEPTH=${CHILD_SUBAGENT_DEPTH}`);
 			resumeEnvParts.push(`PI_SUBAGENT_NAME=${shellEscape(name)}`);
+			if (loadout.taskTitle) resumeEnvParts.push(`PI_SUBAGENT_TASK=${shellEscape(loadout.taskTitle)}`);
 			resumeEnvParts.push(`PI_SUBAGENT_SESSION=${shellEscape(sessionPath)}`);
 			resumeEnvParts.push(`PI_SUBAGENT_ID=${shellEscape(id)}`);
 			resumeEnvParts.push(`PI_SUBAGENT_SURFACE=${shellEscape(surface)}`);
@@ -1978,6 +2095,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 				state: "starting",
 			};
 			runningSubagents.set(id, running);
+			persistLive(running);
 			startWidgetRefresh();
 
 			// Fire-and-forget watcher.
@@ -1987,6 +2105,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 			watchSubagent(running, watcherAbort.signal)
 				.then((result) => {
 					updateWidget();
+					if (result.error === "detached") return;
 
 					const allEntries = getNewEntries(sessionPath, entryCountBefore);
 					const summary =
@@ -2001,7 +2120,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 						name,
 					);
 
-					pi.sendMessage(
+					sendResult(pi, 
 						{
 							customType: "subagent_result",
 							content: presentation,
@@ -2021,7 +2140,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
 				})
 				.catch((err) => {
 					updateWidget();
-					pi.sendMessage(
+					sendResult(pi, 
 						{
 							customType: "subagent_result",
 							content: `Resume error: ${err?.message ?? String(err)}`,

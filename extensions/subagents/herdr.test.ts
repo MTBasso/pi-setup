@@ -25,6 +25,7 @@ import {
 	HerdrUnavailableError,
 	SENTINEL_PATTERN,
 	closeSurface,
+	__columnForTest,
 	__resetColumnForTest,
 	createSurface,
 	createSurfaceSplit,
@@ -49,6 +50,7 @@ import {
 	shellEscape,
 	waitForOutput,
 } from "./herdr.ts";
+import { setHerdrSocket } from "./herdr-socket.ts";
 
 const PANE = "w1:p1";
 const NEW_PANE = "w1:p2";
@@ -309,38 +311,124 @@ describe("createSurfaceSplit", () => {
 		expect(() => createSurfaceSplit("a", "right", PANE)).toThrow(/HERDR_ENV=1/);
 	});
 
-	it("stacks the first subagents in a column, then spills into tabs", () => {
-		process.env.PI_SUBAGENT_MAX_VISIBLE = "2";
-		__resetColumnForTest();
-		const fake = fakeRunner((argv) => {
-			if (argv[0] === "pane" && argv[1] === "list") {
-				return ok(JSON.stringify({ result: { panes: [{ pane_id: NEW_PANE }] } }));
-			}
-			if (argv[0] === "tab") {
-				return ok(JSON.stringify({ result: { root_pane: { pane_id: "w1:p9" }, type: "tab_created" } }));
-			}
-			return ok(splitBody());
+	describe("column layout", () => {
+		/**
+		 * A herdr whose column is `heights` tall per pane. Each split mints a
+		 * fresh pane id and halves the pane it was cut from, like herdr does.
+		 */
+		function columnHerdr(totalRows: number) {
+			let next = 2;
+			const heights = new Map<string, number>();
+			const fake = fakeRunner((argv) => {
+				if (argv[0] === "pane" && argv[1] === "list") {
+					return ok(paneListBody([...heights.keys()].map((id) => paneEntry(id))));
+				}
+				if (argv[0] === "pane" && argv[1] === "layout") {
+					return ok(
+						envelope({
+							type: "pane_layout",
+							layout: {
+								panes: [...heights].map(([pane_id, height]) => ({ pane_id, rect: { height } })),
+							},
+						}),
+					);
+				}
+				if (argv[0] === "pane" && argv[1] === "split") {
+					const id = `w1:p${next++}`;
+					const from = argv[2];
+					if (argv.includes("right")) heights.set(id, totalRows);
+					else {
+						const half = (heights.get(from) ?? totalRows) / 2;
+						heights.set(from, Math.ceil(half));
+						heights.set(id, Math.floor(half));
+					}
+					return ok(splitBody(id));
+				}
+				if (argv[0] === "tab") {
+					return ok(envelope({ root_pane: { pane_id: "w1:t9p1" }, type: "tab_created" }));
+				}
+				return ok("{}");
+			});
+			install(fake);
+			return fake;
+		}
+
+		beforeEach(() => {
+			__resetColumnForTest();
+			setHerdrSocket({ request: async () => undefined, subscribe: () => () => {} });
 		});
-		install(fake);
+		afterEach(() => {
+			setHerdrSocket(null);
+			__resetColumnForTest();
+		});
 
-		try {
-			expect(createSurface("a")).toBe(NEW_PANE);
-			const splits = () => fake.calls.filter((c) => c[1] === "split");
-			expect(splits()[0].slice(0, 5)).toEqual(["pane", "split", PANE, "--direction", "right"]);
-			expect(splits()[0]).toContain("0.4");
+		const splits = (fake: FakeRunner) => fake.calls.filter((c) => c[1] === "split");
 
-			// "list" only knows NEW_PANE, so the column holds one live pane: stack below it.
-			expect(createSurface("b")).toBe(NEW_PANE);
-			expect(splits()[1].slice(0, 5)).toEqual(["pane", "split", NEW_PANE, "--direction", "down"]);
+		it("opens the column off the parent, leaving the parent most of the width", () => {
+			const fake = columnHerdr(54);
 
-			// Column full (2 live): the third opens a tab.
-			expect(createSurface("c")).toBe("w1:p9");
+			expect(createSurface("a")).toBe("w1:p2");
+
+			expect(splits(fake)[0].slice(0, 5)).toEqual(["pane", "split", PANE, "--direction", "right"]);
+			expect(splits(fake)[0][splits(fake)[0].indexOf("--ratio") + 1]).toBe("0.6");
+		});
+
+		it("splits the tallest pane in the column for every further subagent", () => {
+			const fake = columnHerdr(54);
+
+			createSurface("a"); // w1:p2, 54 rows
+			createSurface("b"); // splits p2 -> p2 27, p3 27
+			createSurface("c"); // tallest tie: first listed (p2)
+
+			expect(splits(fake)[1].slice(0, 5)).toEqual(["pane", "split", "w1:p2", "--direction", "down"]);
+			expect(splits(fake)[2].slice(0, 5)).toEqual(["pane", "split", "w1:p2", "--direction", "down"]);
+		});
+
+		it("keeps splitting while a card-sized pane fits, then spills into a tab", () => {
+			const fake = columnHerdr(12); // room for 4 three-row cards
+
+			for (const name of ["a", "b", "c", "d"]) expect(createSurface(name)).not.toBe("w1:t9p1");
+			expect(createSurface("e")).toBe("w1:t9p1");
+
+			expect(__columnForTest().panes).toHaveLength(4);
 			const tab = fake.calls.find((c) => c[0] === "tab");
 			expect(tab?.slice(0, 4)).toEqual(["tab", "create", "--no-focus", "--label"]);
-		} finally {
-			delete process.env.PI_SUBAGENT_MAX_VISIBLE;
-			__resetColumnForTest();
-		}
+		});
+
+		it("honours PI_SUBAGENT_MAX_VISIBLE as an upper bound", () => {
+			columnHerdr(54);
+			process.env.PI_SUBAGENT_MAX_VISIBLE = "2";
+			try {
+				createSurface("a");
+				createSurface("b");
+				expect(createSurface("c")).toBe("w1:t9p1");
+			} finally {
+				delete process.env.PI_SUBAGENT_MAX_VISIBLE;
+			}
+		});
+
+		it("forgets column panes herdr no longer lists", () => {
+			const fake = columnHerdr(54);
+			createSurface("a");
+			createSurface("b");
+			expect(__columnForTest().panes).toEqual(["w1:p2", "w1:p3"]);
+
+			// herdr now lists only p3 (p2 was closed): the column holds one pane.
+			fake.calls.length = 0;
+			const original = fake.runner.sync;
+			install({
+				calls: fake.calls,
+				runner: {
+					...fake.runner,
+					sync: (argv) =>
+						argv[0] === "pane" && argv[1] === "list"
+							? ok(paneListBody([paneEntry("w1:p3")]))
+							: original(argv),
+				},
+			});
+			createSurface("c");
+			expect(__columnForTest().panes).not.toContain("w1:p2");
+		});
 	});
 
 	it("splits off HERDR_PANE_ID when PI_SUBAGENT_LAYOUT=split", () => {

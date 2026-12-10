@@ -136,6 +136,8 @@ export interface SubagentLoadout {
 	cwd: string | null;
 	/** PI_CODING_AGENT_DIR the subagent resolved config/extensions from, or null. */
 	agentDir: string | null;
+	/** One-line task title for the pane's card (PI_SUBAGENT_TASK); absent in older sidecars. */
+	taskTitle?: string;
 }
 
 /** Path of the loadout sidecar written next to a subagent session file. */

@@ -72,13 +72,15 @@ function makePi(toolNames: string[] = ["ask_question", "bash", "read"]): FakePi 
 interface FakeCtx {
 	ctx: any;
 	widgets: Array<{ key: string; content: any; options?: any }>;
+	overlays: Array<{ content: any; options: any }>;
 	shutdowns: number;
 }
 
 /** A context whose only interesting surface is the widget slot and shutdown. */
 function makeCtx(hasUI = true): FakeCtx {
 	const widgets: Array<{ key: string; content: any; options?: any }> = [];
-	const state: FakeCtx = { ctx: undefined, widgets, shutdowns: 0 };
+	const overlays: Array<{ content: any; options: any }> = [];
+	const state: FakeCtx = { ctx: undefined, widgets, overlays, shutdowns: 0 };
 	state.ctx = {
 		hasUI,
 		mode: "tui",
@@ -86,6 +88,10 @@ function makeCtx(hasUI = true): FakeCtx {
 		ui: {
 			setWidget(key: string, content: any, options?: any) {
 				widgets.push({ key, content, options });
+			},
+			custom(content: any, options: any) {
+				overlays.push({ content, options });
+				return new Promise(() => {});
 			},
 		},
 		shutdown() {
@@ -102,7 +108,7 @@ function renderWidget(factory: (tui: any, theme: any) => { render(width: number)
 		fg: (_name: string, text: string) => text,
 		bold: (text: string) => text,
 	};
-	return factory({}, theme).render(60).join("\n");
+	return factory({ requestRender() {} }, theme).render(60).join("\n");
 }
 
 interface FakeHerdr {
@@ -139,6 +145,7 @@ const SAVED_ENV = {
 	PI_SUBAGENT_AGENT: process.env.PI_SUBAGENT_AGENT,
 	PI_SUBAGENT_SURFACE: process.env.PI_SUBAGENT_SURFACE,
 	PI_SUBAGENT_AUTO_EXIT: process.env.PI_SUBAGENT_AUTO_EXIT,
+	PI_SUBAGENT_TASK: process.env.PI_SUBAGENT_TASK,
 };
 
 const RUNNING_CHILDREN_KEY = Symbol.for("pi-subagents/running-children-count");
@@ -423,25 +430,75 @@ describe("herdr lifecycle reporting", () => {
 	});
 });
 
-describe("identity widget", () => {
-	it("shows the agent and its tool count, and toggles the full list", () => {
+describe("subagent card", () => {
+	it("shows agent, state, task title and activity in three rows, and toggles the tool list", () => {
+		process.env.PI_SUBAGENT_TASK = "Review the auth middleware";
 		const { pi, ctx } = load(["ask_question", "bash", "read"]);
 
 		expect(ctx.widgets).toHaveLength(1);
 		expect(ctx.widgets[0].key).toBe(WIDGET_KEY);
 		expect(ctx.widgets[0].options).toEqual({ placement: "aboveEditor" });
 
-		const collapsed = renderWidget(ctx.widgets[0].content);
-		expect(collapsed).toContain(`[${CHILD_AGENT}]`);
-		expect(collapsed).toContain("3 tools");
-		expect(collapsed).not.toContain("ask_question");
+		const rows = renderWidget(ctx.widgets[0].content).split("\n");
+		expect(rows).toHaveLength(3);
+		expect(rows[0]).toContain(`[${CHILD_AGENT}]`);
+		expect(rows[0]).toContain("working");
+		expect(rows[1]).toContain("Review the auth middleware");
+		expect(rows[2]).toContain("Starting up");
+		expect(rows.join("\n")).not.toContain("tools");
 
 		pi.shortcuts.get("ctrl+alt+o")?.handler(ctx.ctx);
 
 		const expanded = renderWidget(ctx.widgets.at(-1)?.content);
-		expect(expanded).toContain("3 available");
+		expect(expanded).toContain("3 tools");
 		expect(expanded).toContain("ask_question");
 		expect(expanded).toContain("read");
+		delete process.env.PI_SUBAGENT_TASK;
+	});
+
+	it("describes the current tool call in plain language, then goes back to thinking", () => {
+		const { pi, ctx } = load();
+		const row3 = () => renderWidget(ctx.widgets[0].content).split("\n")[2];
+
+		fire(pi, "agent_start");
+		expect(row3()).toContain("Thinking");
+
+		fire(pi, "tool_execution_start", { toolName: "read", args: { path: "/repo/src/auth/session.ts" } });
+		expect(row3()).toContain("Reading auth/session.ts");
+
+		fire(pi, "tool_execution_end", { toolName: "read" });
+		expect(row3()).toContain("Thinking");
+	});
+
+	it("says it is waiting for the parent after ask_question, and working again once answered", async () => {
+		const herdr = makeHerdr();
+		setHerdrRunner(herdr.runner);
+		const { pi, ctx } = load();
+		const row1 = () => renderWidget(ctx.widgets[0].content).split("\n")[0];
+
+		fire(pi, "agent_start");
+		await pi.tools.get("ask_question").execute("call-1", { question: "which branch?" });
+		fire(pi, "agent_end", { messages: [] }, ctx.ctx);
+		expect(row1()).toContain("waiting for the parent");
+
+		fire(pi, "agent_start");
+		expect(row1()).toContain("working");
+	});
+
+	it("covers a short pane with the card alone, and never takes input", () => {
+		const { ctx } = load();
+		expect(ctx.overlays).toHaveLength(1);
+		const { options, content } = ctx.overlays[0];
+		expect(options.overlay).toBe(true);
+		expect(options.overlayOptions.nonCapturing).toBe(true);
+		expect(options.overlayOptions.visible(80, 6)).toBe(true);
+		expect(options.overlayOptions.visible(80, 30)).toBe(false);
+
+		const theme = { bg: (_n: string, t: string) => t, fg: (_n: string, t: string) => t, bold: (t: string) => t };
+		const lines = content({ terminal: { rows: 5 }, requestRender() {} }, theme).render(60);
+		expect(lines).toHaveLength(5);
+		expect(lines[0]).toContain(`[${CHILD_AGENT}]`);
+		expect(lines[3].trim()).toBe("");
 	});
 
 	it("renders no widget when the session has no UI", () => {
@@ -454,6 +511,7 @@ describe("identity widget", () => {
 		}
 
 		expect(ctx.widgets).toEqual([]);
+		expect(ctx.overlays).toEqual([]);
 	});
 });
 
